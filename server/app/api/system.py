@@ -77,6 +77,17 @@ async def pick_folder(payload: dict) -> dict:
     return {"path": chosen or None}
 
 
+@router.post("/pick-file")
+async def pick_file(payload: dict) -> dict:
+    initial = str(payload.get("initial") or "")
+    patterns = str(payload.get("patterns") or "*.txt")
+    try:
+        chosen = await asyncio.to_thread(_ask_file, initial, patterns)
+    except Exception as exc:
+        raise HTTPException(status_code=501, detail=f"当前环境无法打开系统对话框：{exc}") from exc
+    return {"path": chosen or None}
+
+
 def _existing(raw: object) -> Path:
     text = str(raw or "").strip()
     if not text:
@@ -96,5 +107,22 @@ def _ask_directory(initial: str) -> str | None:
     root.attributes("-topmost", True)
     try:
         return filedialog.askdirectory(initialdir=initial or None) or None
+    finally:
+        root.destroy()
+
+
+def _ask_file(initial: str, patterns: str = "*.txt") -> str | None:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        init_dir = str(Path(initial).expanduser().parent) if initial else None
+        return filedialog.askopenfilename(
+            initialdir=init_dir,
+            filetypes=[("选择文件", patterns), ("所有文件", "*.*")],
+        ) or None
     finally:
         root.destroy()

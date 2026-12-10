@@ -42,7 +42,7 @@ TASK_WORKSPACE = DATA_DIR / "tasks"
 DB_PATH = DATA_DIR / "duocheng.db"
 
 APP_NAME = "Ferry"
-APP_VERSION = "2.7.4"
+APP_VERSION = "2.8.0"
 
 def _default_download_dir() -> Path:
     for drive in ("D:/", "E:/", "F:/", "G:/"):
@@ -72,6 +72,10 @@ DEFAULT_SETTINGS: dict[str, object] = {
     # 视频页面下载时复用浏览器登录态 Cookie（空 = 关闭）。可选 edge/chrome/firefox 等，
     # 用于解锁需要登录的站点（如 B 站大会员 1080P 高码率）。
     "cookie_browser": "",
+    # 可选 Netscape 格式 cookies.txt 文件路径（空 = 关闭）。
+    "cookie_file": "",
+    # YouTube 优先免登录多客户端模式（公开视频无需登录；仅在年龄/会员受限时回退 Cookie）。
+    "youtube_guest": True,
     # 代理地址（空 = 关闭）。用于访问境外视频平台（YouTube / X / Instagram 等），
     # 格式 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。作用于 yt-dlp 提取/下载
     # 与直链下载；保存后即时热生效。

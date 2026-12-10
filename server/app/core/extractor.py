@@ -37,9 +37,20 @@ except Exception:
 
 # 只在这些协议/站点形态下才值得尝试页面提取；纯直链直接跳过
 _PAGE_HINTS = ("watch", "video", "play", "/v/", "bilibili.com/video", "youtu.be", "youtube.com", "/ep")
+_YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com", "music.youtube.com")
+_AUTH_ERROR_MARKERS = (
+    "sign in",
+    "confirm you",
+    "not a bot",
+    "age-restricted",
+    "members-only",
+    "login",
+    "cookies",
+    "private video",
+)
 _EXTRACT_TIMEOUT = 25.0  # 提取超时上限：宁可回退为直链，也不能让创建任务卡死
 _EXTRACT_CACHE_TTL = 300.0
-_EXTRACT_CACHE: dict[tuple[str, str, str], tuple[float, "Extraction"]] = {}
+_EXTRACT_CACHE: dict[tuple[str, str, str, str, bool], tuple[float, "Extraction"]] = {}
 
 
 def _effective_proxy(proxy: str | None) -> str | None:
@@ -65,6 +76,12 @@ class Extraction:
     title: str = ""
     error: str = ""
     needs_ffmpeg: bool = False  # 分离流且本机无 ffmpeg 时的提示
+    thumbnail: str = ""
+    duration: float = 0.0
+    uploader: str = ""
+    qualities: list[int] = field(default_factory=list)
+    is_youtube: bool = False
+    used_guest: bool = False
 
 
 def _looks_like_page(url: str) -> bool:
@@ -105,6 +122,19 @@ def _supports(url: str) -> bool:
         return _looks_like_page(url)
 
 
+def _is_youtube(url: str) -> bool:
+    try:
+        host = urlparse(url).netloc.lower().split(":")[0]
+    except ValueError:
+        return False
+    return any(host == h or host.endswith(f".{h}") for h in _YOUTUBE_HOSTS)
+
+
+def _needs_auth_error(msg: str) -> bool:
+    lowered = (msg or "").lower()
+    return any(marker in lowered for marker in _AUTH_ERROR_MARKERS)
+
+
 def _apply_browser_cookies(opts: dict[str, Any], browser: str | None) -> None:
     """把浏览器登录态 Cookie 交给 yt-dlp。失败静默忽略（浏览器可能正在运行、
     数据库被锁，或该浏览器不存在），绝不影响普通下载。"""
@@ -116,29 +146,105 @@ def _apply_browser_cookies(opts: dict[str, Any], browser: str | None) -> None:
         return
 
 
-def _extract_sync(url: str, user_agent: str, cookies_browser: str | None = None, proxy: str | None = None) -> Extraction:
-    """在线程池里跑：解析页面，取标题 + 单一直链 + 所需请求头。"""
-    opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "noplaylist": True,
-        # 不传 format：让 yt-dlp 返回原始 info dict（含 formats 列表），
-        # 我们自己判断能否拿到单一直链。传 format 会在 B 站这类 DASH 源上
-        # 触发「格式不可用」报错，反而拿不到任何信息。
-        "socket_timeout": 20,
-    }
-    if user_agent:
-        opts["http_headers"] = {"User-Agent": user_agent}
-    eff_proxy = _effective_proxy(proxy)
-    if eff_proxy:
-        opts["proxy"] = eff_proxy
-    _apply_browser_cookies(opts, cookies_browser)
+def _apply_cookies(opts: dict[str, Any], cookies_browser: str | None, cookie_file: str | None) -> bool:
+    """优先使用本地 Netscape cookies.txt，其次使用浏览器 Cookie。"""
+    if cookie_file:
+        p = Path(cookie_file).expanduser()
+        if p.is_file():
+            opts["cookiefile"] = str(p)
+            return True
+    if cookies_browser:
+        _apply_browser_cookies(opts, cookies_browser)
+        return "cookiesfrombrowser" in opts
+    return False
+
+
+def _apply_youtube_guest(opts: dict[str, Any]) -> None:
+    """YouTube 免登录多客户端策略：优先 android_vr / ios / tv_embedded，避开网页端人机校验。"""
+    existing = dict(opts.get("extractor_args") or {})
+    yt_args = dict(existing.get("youtube") or {})
+    yt_args["player_client"] = ["android_vr", "ios", "tv_embedded", "web"]
+    existing["youtube"] = yt_args
+    opts["extractor_args"] = existing
+
+
+def _quality_format(quality: str | None) -> tuple[str, str | None]:
+    q = (quality or "best").strip().lower()
+    if q == "audio":
+        return "ba[ext=m4a]/ba/b", None
+    if q in ("2160", "1440", "1080", "720", "480"):
+        return f"bv*[height<={q}]+ba/b[height<={q}]/b", "mp4"
+    return "bv*+ba/b", "mp4"
+
+
+def _extract_qualities(formats: list[dict[str, Any]]) -> list[int]:
+    tiers = (2160, 1440, 1080, 720, 480)
+    found: set[int] = set()
+    for f in formats:
+        if f.get("vcodec") in (None, "none"):
+            continue
+        h = int(f.get("height") or 0)
+        if h >= 2100:
+            found.add(2160)
+        elif h >= 1400:
+            found.add(1440)
+        elif h >= 1000:
+            found.add(1080)
+        elif h >= 680:
+            found.add(720)
+        elif h >= 440:
+            found.add(480)
+    return [t for t in tiers if t in found]
+
+
+def _extract_sync(
+    url: str,
+    user_agent: str,
+    cookies_browser: str | None = None,
+    proxy: str | None = None,
+    cookie_file: str | None = None,
+    youtube_guest: bool = True,
+) -> Extraction:
+    """在线程池里跑：解析页面，取标题 + 元数据 + 单一直链或分离流标记。"""
+    def _build_opts(*, guest_yt: bool, with_cookies: bool) -> dict[str, Any]:
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
+            "socket_timeout": 20,
+        }
+        if user_agent:
+            opts["http_headers"] = {"User-Agent": user_agent}
+        eff_proxy = _effective_proxy(proxy)
+        if eff_proxy:
+            opts["proxy"] = eff_proxy
+        if guest_yt:
+            _apply_youtube_guest(opts)
+        if with_cookies:
+            _apply_cookies(opts, cookies_browser, cookie_file)
+        return opts
+
+    is_yt = _is_youtube(url)
+    use_guest = bool(is_yt and youtube_guest)
+    has_cookie_cfg = bool((cookie_file and Path(cookie_file).expanduser().is_file()) or cookies_browser)
+
+    opts = _build_opts(guest_yt=use_guest, with_cookies=not use_guest)
+    used_guest = use_guest
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as exc:
-        return Extraction(ok=False, error=f"{type(exc).__name__}: {exc}")
+        if use_guest and has_cookie_cfg and _needs_auth_error(str(exc)):
+            used_guest = False
+            retry_opts = _build_opts(guest_yt=False, with_cookies=True)
+            try:
+                with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+            except Exception as exc2:
+                return Extraction(ok=False, error=f"{type(exc2).__name__}: {exc2}")
+        else:
+            return Extraction(ok=False, error=f"{type(exc).__name__}: {exc}")
 
     if not info:
         return Extraction(ok=False, error="未提取到任何媒体信息")
@@ -151,24 +257,40 @@ def _extract_sync(url: str, user_agent: str, cookies_browser: str | None = None,
         info = entries[0]
 
     title = (info.get("title") or "").strip()
+    thumbnail = str(info.get("thumbnail") or "").strip()
+    duration = float(info.get("duration") or 0)
+    uploader = str(info.get("uploader") or info.get("channel") or "").strip()
+    formats = [f for f in (info.get("formats") or []) if f.get("url")]
+    qualities = _extract_qualities(formats)
     direct_url = info.get("url") or ""
 
-    # 单一直链没拿到时，尝试从 formats 里挑一个「音视频合一、可直接下载」的。
-    # 关键：B 站这类源会把音频(m4a)与视频(mp4)分离成不同格式，必须选
-    # acodec 与 vcodec 都非空的格式，否则会下到「只有声音没画面」或反之。
+    # 单一直链没拿到时，尝试从 formats 里挑一个「音视频合一、可直接下载」的；
+    # 若存在更高清的分离视频流且本机有 ffmpeg，则交给 VideoTask 走高画质合并。
     if not direct_url:
-        formats = [f for f in (info.get("formats") or []) if f.get("url")]
         combined = [
             f for f in formats
             if f.get("acodec") not in (None, "none") and f.get("vcodec") not in (None, "none")
         ]
-        if combined:
-            chosen = combined[0]
-            direct_url = chosen.get("url") or ""
+        video_only = [
+            f for f in formats
+            if f.get("vcodec") not in (None, "none") and f.get("acodec") in (None, "none")
+        ]
+        max_comb_h = max((int(f.get("height") or 0) for f in combined), default=0)
+        max_vid_h = max((int(f.get("height") or 0) for f in video_only), default=0)
+        if combined and not (video_only and max_vid_h > max_comb_h and _FFMPEG):
+            combined.sort(key=lambda f: int(f.get("height") or 0), reverse=True)
+            direct_url = combined[0].get("url") or ""
         else:
-            # 要么没有带 url 的格式，要么音视频被拆开了：都需要 ffmpeg 合并
             return Extraction(
-                ok=False, title=title, needs_ffmpeg=True,
+                ok=False,
+                title=title,
+                needs_ffmpeg=True,
+                thumbnail=thumbnail,
+                duration=duration,
+                uploader=uploader,
+                qualities=qualities,
+                is_youtube=is_yt,
+                used_guest=used_guest,
                 error="该源音视频分离，需要 ffmpeg 才能合并；请安装 ffmpeg 后重试",
             )
 
@@ -193,10 +315,23 @@ def _extract_sync(url: str, user_agent: str, cookies_browser: str | None = None,
         headers=dict(info.get("http_headers") or {}),
         kind=kind,
         title=title,
+        thumbnail=thumbnail,
+        duration=duration,
+        uploader=uploader,
+        qualities=qualities,
+        is_youtube=is_yt,
+        used_guest=used_guest,
     )
 
 
-async def try_extract(url: str, user_agent: str = "", cookies_browser: str | None = None, proxy: str | None = None) -> Extraction:
+async def try_extract(
+    url: str,
+    user_agent: str = "",
+    cookies_browser: str | None = None,
+    proxy: str | None = None,
+    cookie_file: str | None = None,
+    youtube_guest: bool = True,
+) -> Extraction:
     """入口：判断是否值得提取 → 命中缓存秒返回 / 线程池里跑 → 失败回退。
 
     返回 ok=False 时调用方应把 url 当作普通直链继续处理。
@@ -209,7 +344,7 @@ async def try_extract(url: str, user_agent: str = "", cookies_browser: str | Non
         return Extraction(ok=False)
 
     eff_proxy = _effective_proxy(proxy)
-    key = (url.strip(), cookies_browser or "", eff_proxy or "")
+    key = (url.strip(), cookies_browser or "", eff_proxy or "", cookie_file or "", bool(youtube_guest))
     now = time.monotonic()
     cached = _EXTRACT_CACHE.get(key)
     if cached and (now - cached[0]) < _EXTRACT_CACHE_TTL:
@@ -217,7 +352,7 @@ async def try_extract(url: str, user_agent: str = "", cookies_browser: str | Non
 
     try:
         res = await asyncio.wait_for(
-            asyncio.to_thread(_extract_sync, url, user_agent, cookies_browser, eff_proxy),
+            asyncio.to_thread(_extract_sync, url, user_agent, cookies_browser, eff_proxy, cookie_file, youtube_guest),
             timeout=_EXTRACT_TIMEOUT,
         )
         if res.ok or res.needs_ffmpeg:
@@ -247,8 +382,11 @@ def _download_sync(
     cookies_browser: str | None = None,
     proxy: str | None = None,
     connections: int = 8,
+    cookie_file: str | None = None,
+    youtube_guest: bool = True,
+    quality: str | None = None,
 ) -> DownloadResult:
-    """在线程里跑 yt-dlp 的完整下载（含并发分片 + 抗限速分块 + ffmpeg 合并）。"""
+    """在线程里跑 yt-dlp 的完整下载（含并发分片 + 抗限速分块 + ffmpeg 合并 + 画质选择）。"""
     if not _HAS_YTDLP:
         return DownloadResult(ok=False, error="yt-dlp 未安装")
     if not _FFMPEG:
@@ -300,36 +438,49 @@ def _download_sync(
             _emit_progress(stream_state["completed"], stream_state["completed"], 0)
 
     frag_conns = max(4, min(int(connections or 8), 16))
-    opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        # bv*+ba/b：优先 best video + best audio（音视频分离源），单一直链源回退 b
-        "format": "bv*+ba/b",
-        "outtmpl": outtmpl,
-        "ffmpeg_location": _FFMPEG,
-        "progress_hooks": [hook],
-        "noprogress": True,
-        "socket_timeout": 25,
-        # 提速关键：并发拉取 HLS/DASH 分片 + 10MB HTTP 分块绕过单流限速
-        "concurrent_fragment_downloads": frag_conns,
-        "http_chunk_size": 10 * 1024 * 1024,
-        "buffersize": 1024 * 1024,
-        "retries": 10,
-        "fragment_retries": 10,
-        "file_access_retries": 5,
-        "continuedl": True,
-        "merge_output_format": "mp4",
-    }
-    if user_agent:
-        opts["http_headers"] = {"User-Agent": user_agent}
-    eff_proxy = _effective_proxy(proxy)
-    if eff_proxy:
-        opts["proxy"] = eff_proxy
-    _apply_browser_cookies(opts, cookies_browser)
+    fmt, merge_fmt = _quality_format(quality)
+    is_audio = (quality or "").strip().lower() == "audio"
+
+    def _build_dl_opts(*, guest_yt: bool, with_cookies: bool) -> dict[str, Any]:
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "format": fmt,
+            "outtmpl": outtmpl,
+            "ffmpeg_location": _FFMPEG,
+            "progress_hooks": [hook],
+            "noprogress": True,
+            "socket_timeout": 25,
+            # 提速关键：并发拉取 HLS/DASH 分片 + 10MB HTTP 分块绕过单流限速
+            "concurrent_fragment_downloads": frag_conns,
+            "http_chunk_size": 10 * 1024 * 1024,
+            "buffersize": 1024 * 1024,
+            "retries": 10,
+            "fragment_retries": 10,
+            "file_access_retries": 5,
+            "continuedl": True,
+        }
+        if merge_fmt:
+            opts["merge_output_format"] = merge_fmt
+        if user_agent:
+            opts["http_headers"] = {"User-Agent": user_agent}
+        eff_proxy = _effective_proxy(proxy)
+        if eff_proxy:
+            opts["proxy"] = eff_proxy
+        if guest_yt:
+            _apply_youtube_guest(opts)
+        if with_cookies:
+            _apply_cookies(opts, cookies_browser, cookie_file)
+        return opts
 
     # 记录目录里已有的文件，下载完成后用「新增文件」定位产物（合并/封装阶段可能产生临时文件）
     before = set(os.listdir(directory))
+
+    is_yt = _is_youtube(url)
+    use_guest = bool(is_yt and youtube_guest)
+    has_cookie_cfg = bool((cookie_file and Path(cookie_file).expanduser().is_file()) or cookies_browser)
+    opts = _build_dl_opts(guest_yt=use_guest, with_cookies=not use_guest)
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -340,17 +491,33 @@ def _download_sync(
     except _Cancelled:
         return DownloadResult(ok=False, error="已取消")
     except Exception as exc:  # noqa: BLE001
-        msg = str(exc) or type(exc).__name__
-        return DownloadResult(ok=False, error=msg[:300])
+        if use_guest and has_cookie_cfg and _needs_auth_error(str(exc)):
+            retry_opts = _build_dl_opts(guest_yt=False, with_cookies=True)
+            try:
+                with yt_dlp.YoutubeDL(retry_opts) as ydl:
+                    ydl.add_default_info_extractors()
+                    info = ydl.extract_info(url, download=True)
+                    if cancel():
+                        raise _Cancelled()
+            except _Cancelled:
+                return DownloadResult(ok=False, error="已取消")
+            except Exception as exc2:  # noqa: BLE001
+                msg = str(exc2) or type(exc2).__name__
+                return DownloadResult(ok=False, error=msg[:300])
+        else:
+            msg = str(exc) or type(exc).__name__
+            return DownloadResult(ok=False, error=msg[:300])
 
     # 定位产物：优先新增的媒体文件（排除 .part / .ytdl / 临时分片）
     after = set(os.listdir(directory))
+    ignored_exts = (".part", ".ytdl", ".tmp", ".frag", ".m4s") if is_audio else (".part", ".ytdl", ".tmp", ".frag", ".m4s", ".m4a")
     new_files = [
         f for f in (after - before)
-        if not f.endswith((".part", ".ytdl", ".tmp", ".frag", ".m4s", ".m4a"))
+        if not f.endswith(ignored_exts)
     ]
-    if filename and not filename.endswith((".mp4", ".mkv", ".webm", ".flv", ".ts", ".mov", ".mp3", ".m4a")):
-        filename = f"{filename}.mp4"
+    if filename and not filename.endswith((".mp4", ".mkv", ".webm", ".flv", ".ts", ".mov", ".mp3", ".m4a", ".opus")):
+        default_ext = ((info or {}).get("ext") or ("m4a" if is_audio else "mp4")).lstrip(".")
+        filename = f"{filename}.{default_ext}"
     # 用 info 的标题/扩展名精确定位；退而求其次用新增文件
     ext = (info or {}).get("ext") or ""
     title = (info or {}).get("title") or ""
@@ -402,9 +569,24 @@ def download(
     cookies_browser: str | None = None,
     proxy: str | None = None,
     connections: int = 8,
+    cookie_file: str | None = None,
+    youtube_guest: bool = True,
+    quality: str | None = None,
 ) -> asyncio.Future:
     """把 yt-dlp 下载丢进线程池，返回一个可 await 的 Future。"""
     return asyncio.get_event_loop().run_in_executor(
         None,
-        _download_sync, url, directory, filename, user_agent, progress, cancel, cookies_browser, proxy, connections,
+        _download_sync,
+        url,
+        directory,
+        filename,
+        user_agent,
+        progress,
+        cancel,
+        cookies_browser,
+        proxy,
+        connections,
+        cookie_file,
+        youtube_guest,
+        quality,
     )

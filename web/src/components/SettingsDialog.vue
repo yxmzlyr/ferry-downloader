@@ -29,6 +29,8 @@ const draft = reactive({
   bt_upload_limit: props.settings.bt_upload_limit ?? 500,
   update_source: props.settings.update_source || "",
   cookie_browser: props.settings.cookie_browser || "",
+  cookie_file: props.settings.cookie_file || "",
+  youtube_guest: props.settings.youtube_guest ?? true,
   proxy: props.settings.proxy || "",
   ui_theme: props.theme || props.settings.ui_theme || "arc",
 });
@@ -40,6 +42,7 @@ function pickTheme(id) {
 
 
 const picking = ref(false);
+const pickingCookie = ref(false);
 const importing = ref(false);
 
 // 每次打开时同步一次最新设置并拉取更新状态
@@ -97,6 +100,24 @@ async function pickFolder() {
     emit("notify", error.message || "无法打开选择窗口", "bad");
   } finally {
     picking.value = false;
+  }
+}
+
+async function pickCookieFile() {
+  pickingCookie.value = true;
+  try {
+    let result = null;
+    const bridge = window.pywebview?.api;
+    if (bridge?.pick_file) {
+      result = await bridge.pick_file(draft.cookie_file || "", "*.txt");
+    } else {
+      result = await api.pickFile(draft.cookie_file || "", "*.txt");
+    }
+    if (result && result.path) draft.cookie_file = result.path;
+  } catch (error) {
+    emit("notify", error.message || "无法打开文件选择窗口", "bad");
+  } finally {
+    pickingCookie.value = false;
   }
 }
 
@@ -270,6 +291,8 @@ function save() {
     bt_port: Number(draft.bt_port) || 6881,
     bt_upload_limit: Math.max(0, Number(draft.bt_upload_limit) || 0),
     cookie_browser: draft.cookie_browser,
+    cookie_file: draft.cookie_file.trim(),
+    youtube_guest: Boolean(draft.youtube_guest),
     proxy: draft.proxy.trim(),
     ui_theme: draft.ui_theme,
   });
@@ -501,6 +524,15 @@ function save() {
         </div>
         <div class="row">
           <div class="label">
+            <span>YouTube 免登录模式</span>
+            <small>优先使用免登录多客户端解析公开视频，无需账号；仅在年龄/会员受限时回退 Cookie</small>
+          </div>
+          <div class="control">
+            <Toggle v-model="draft.youtube_guest" />
+          </div>
+        </div>
+        <div class="row">
+          <div class="label">
             <span>浏览器 Cookie</span>
             <small>复用登录态解锁大会员/会员高码率</small>
           </div>
@@ -516,6 +548,23 @@ function save() {
                 {{ option.label }}
               </button>
             </div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label">
+            <span>Cookies 文件</span>
+            <small>可选：Netscape 格式 cookies.txt，优先级高于浏览器读取</small>
+          </div>
+          <div class="control wide" style="display: flex; gap: 6px; align-items: center;">
+            <input
+              v-model="draft.cookie_file"
+              class="text"
+              spellcheck="false"
+              placeholder="可选：选择本地 cookies.txt 文件路径"
+            />
+            <button type="button" class="ghost" style="flex: none;" :disabled="pickingCookie" @click="pickCookieFile">
+              {{ pickingCookie ? "…" : "选择" }}
+            </button>
           </div>
         </div>
         <div class="row">

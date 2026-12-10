@@ -213,6 +213,126 @@ def test_download_missing_ffmpeg():
         extractor._FFMPEG = saved
 
 
+def test_is_youtube_host_detection():
+    assert extractor._is_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is True
+    assert extractor._is_youtube("https://youtu.be/dQw4w9WgXcQ") is True
+    assert extractor._is_youtube("https://music.youtube.com/watch?v=abc") is True
+    assert extractor._is_youtube("https://www.bilibili.com/video/BV1xx") is False
+    assert extractor._is_youtube("https://x.com/watch?v=1") is False
+
+
+def test_youtube_guest_no_cookies_first_and_fallback_on_auth_error():
+    import tempfile
+
+    cookie_txt = Path(tempfile.gettempdir()) / "ferry_test_cookies.txt"
+    cookie_txt.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+    calls = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+            calls.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            if len(calls) == 1:
+                raise RuntimeError("Sign in to confirm you're not a bot")
+            return {
+                "title": "YT Demo",
+                "ext": "mp4",
+                "thumbnail": "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+                "duration": 125,
+                "uploader": "Demo Channel",
+                "formats": [
+                    {"url": "https://v/1080.mp4", "vcodec": "avc1", "acodec": "none", "height": 1080},
+                    {"url": "https://v/720.mp4", "vcodec": "avc1", "acodec": "mp4a", "height": 720},
+                ],
+            }
+
+    saved_ffmpeg = extractor._FFMPEG
+    extractor._FFMPEG = "ffmpeg"
+    try:
+        with mock.patch.object(extractor.yt_dlp, "YoutubeDL", FakeYDL):
+            res = extractor._extract_sync(
+                "https://www.youtube.com/watch?v=abc",
+                "UA",
+                cookies_browser="edge",
+                cookie_file=str(cookie_txt),
+                youtube_guest=True,
+            )
+        assert len(calls) == 2
+        assert calls[0].get("extractor_args", {}).get("youtube", {}).get("player_client")
+        assert "cookiefile" not in calls[0] and "cookiesfrombrowser" not in calls[0]
+        assert calls[1].get("cookiefile") == str(cookie_txt)
+        assert res.needs_ffmpeg is True
+        assert res.is_youtube is True
+        assert res.used_guest is False
+        assert res.qualities == [1080, 720]
+        assert res.uploader == "Demo Channel"
+    finally:
+        extractor._FFMPEG = saved_ffmpeg
+        cookie_txt.unlink(missing_ok=True)
+
+
+def test_download_quality_formats():
+    import tempfile
+
+    seen = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def add_default_info_extractors(self):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"title": "qtest", "ext": "m4a"}
+
+    tmp = tempfile.mkdtemp()
+    (Path(tmp) / "qtest.m4a").write_bytes(b"audio")
+    saved_ffmpeg = extractor._FFMPEG
+    extractor._FFMPEG = "ffmpeg"
+    try:
+        with mock.patch.object(extractor.yt_dlp, "YoutubeDL", FakeYDL):
+            extractor._download_sync(
+                "https://www.youtube.com/watch?v=q1",
+                tmp,
+                None,
+                "UA",
+                progress=lambda a, b, c=0: None,
+                cancel=lambda: False,
+                quality="1080",
+            )
+            extractor._download_sync(
+                "https://www.youtube.com/watch?v=q2",
+                tmp,
+                None,
+                "UA",
+                progress=lambda a, b, c=0: None,
+                cancel=lambda: False,
+                quality="audio",
+            )
+        assert "height<=1080" in seen[0]["format"]
+        assert seen[0].get("merge_output_format") == "mp4"
+        assert seen[1]["format"] == "ba[ext=m4a]/ba/b"
+        assert "merge_output_format" not in seen[1]
+    finally:
+        extractor._FFMPEG = saved_ffmpeg
+
+
 if __name__ == "__main__":
     import traceback
 

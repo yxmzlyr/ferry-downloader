@@ -38,6 +38,8 @@ export const api = {
   reveal: (path) => request("/api/system/reveal", { method: "POST", body: { path } }),
   openFile: (path) => request("/api/system/open", { method: "POST", body: { path } }),
   pickFolder: (initial) => request("/api/system/pick-folder", { method: "POST", body: { initial } }),
+  pickFile: (initial, patterns = "*.txt") =>
+    request("/api/system/pick-file", { method: "POST", body: { initial, patterns } }),
 
   subscriptions: () => request("/api/subscriptions"),
   createSubscription: (payload) => request("/api/subscriptions", { method: "POST", body: payload }),

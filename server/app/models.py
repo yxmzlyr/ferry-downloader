@@ -19,6 +19,7 @@ class TaskCreate(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     checksum_type: str | None = None
     checksum: str | None = None
+    quality: str | None = None
     start: bool = True
 
     @field_validator("url")
@@ -107,6 +108,8 @@ class SettingsOut(BaseModel):
     update_source: str
     proxy: str = ""
     cookie_browser: str = ""
+    cookie_file: str = ""
+    youtube_guest: bool = True
     ui_theme: str = "arc"
     ui_layout: str = "bento"
 
@@ -126,5 +129,7 @@ class SettingsPatch(BaseModel):
     update_source: str | None = None
     proxy: str | None = None
     cookie_browser: str | None = None
+    cookie_file: str | None = None
+    youtube_guest: bool | None = None
     ui_theme: str | None = None
     ui_layout: str | None = None

@@ -64,14 +64,22 @@ async def probe_link(
     mirrors: list[str] | None = None,
     cookies_browser: str | None = None,
     proxy: str | None = None,
+    cookie_file: str | None = None,
+    youtube_guest: bool = True,
 ) -> dict[str, Any]:
     """给前端预览用的探测结果，字段在三种类型间保持同名同义。"""
     # 视频页面链接：借 yt-dlp 提取，让预览直接显示真实标题/格式
     user_agent = str(headers.get("User-Agent") or "")
-    extracted = await try_extract(url, user_agent, cookies_browser, proxy)
+    extracted = await try_extract(url, user_agent, cookies_browser, proxy, cookie_file, youtube_guest)
     if extracted.needs_ffmpeg:
-        # 音视频分离源（如 B 站）：走 yt-dlp 完整下载 + ffmpeg 合并
+        # 音视频分离源（如 B 站 / YouTube 高画质）：走 yt-dlp 完整下载 + ffmpeg 合并
         title = (extracted.title or "").strip()
+        if extracted.is_youtube and extracted.used_guest:
+            note = "YouTube 免登录模式 · 支持画质选择与多线程加速"
+        elif extracted.is_youtube:
+            note = "YouTube 视频下载 · 支持画质选择与多线程加速"
+        else:
+            note = "视频页下载（音视频合并）"
         return {
             "kind": "video",
             "filename": title or "video.mp4",
@@ -81,10 +89,16 @@ async def probe_link(
             "content_type": "video/*",
             "etag": None,
             "last_modified": None,
-            "suggested_connections": 0,
+            "suggested_connections": 8,
             "mirrors": [],
             "usable_mirrors": [],
-            "note": "视频页下载（音视频合并）",
+            "thumbnail": extracted.thumbnail,
+            "duration": round(extracted.duration, 1) if extracted.duration else 0,
+            "uploader": extracted.uploader,
+            "qualities": extracted.qualities,
+            "is_youtube": extracted.is_youtube,
+            "used_guest": extracted.used_guest,
+            "note": note,
         }
     # 网盘 / 中转页解析（可插拔）；未命中或失败一律静默回退，不影响直链
     resolved = await resolve_page(client, url, headers)
@@ -149,7 +163,13 @@ async def probe_link(
             "speed": primary.speed,
             "mirrors": [],
             "usable_mirrors": [],
-            "note": "来自视频页提取",
+            "thumbnail": extracted.thumbnail,
+            "duration": round(extracted.duration, 1) if extracted.duration else 0,
+            "uploader": extracted.uploader,
+            "qualities": extracted.qualities,
+            "is_youtube": extracted.is_youtube,
+            "used_guest": extracted.used_guest,
+            "note": "YouTube 免登录模式 · 支持画质选择" if (extracted.is_youtube and extracted.used_guest) else "来自视频页提取",
         }
 
     kind = detect_kind(url)
@@ -236,21 +256,28 @@ async def build_record(
     start: bool,
     cookies_browser: str | None = None,
     proxy: str | None = None,
+    cookie_file: str | None = None,
+    youtube_guest: bool = True,
+    quality: str | None = None,
 ) -> dict[str, Any]:
     # 视频页面链接先借 yt-dlp 提取真实媒体地址；提取成功则复用现有 http/hls 引擎。
     # 提取失败/超时/非页面链接一律静默回退为普通直链，不影响原有能力。
     user_agent = str(headers.get("User-Agent") or "")
-    extracted = await try_extract(url, user_agent, cookies_browser, proxy)
-    if extracted.needs_ffmpeg:
-        # 音视频分离源（如 B 站）：交给 yt-dlp 内部下载 + ffmpeg 合并，创建 video 任务。
-        # 保留原始页面 URL，让 VideoTask 重新走一遍 yt-dlp 完整下载。
+    extracted = await try_extract(url, user_agent, cookies_browser, proxy, cookie_file, youtube_guest)
+    req_quality = (quality or "").strip().lower()
+    force_video_task = bool(extracted.ok and req_quality and req_quality != "best")
+    if extracted.needs_ffmpeg or force_video_task:
+        # 音视频分离源（如 B 站 / YouTube 高画质），或用户指定了清晰度/仅音频：
+        # 交给 yt-dlp 内部下载 + ffmpeg 合并，创建 video 任务。
         title = (extracted.title or "").strip()
+        default_name = title or ("audio" if req_quality == "audio" else "video.mp4")
+        chosen_name = (filename or "").strip() or default_name
+        if req_quality == "audio" and chosen_name.lower().endswith(".mp4"):
+            chosen_name = chosen_name[:-4]
         return repo.create({
             "url": url,
             "mirrors": [],
-            "filename": sanitize_filename(
-                (filename or "").strip() or title or "video.mp4"
-            ),
+            "filename": sanitize_filename(chosen_name),
             "directory": str(directory),
             "total": 0,
             "connections": max(4, min(int(connections or 8), 16)),
@@ -262,6 +289,7 @@ async def build_record(
             "content_type": None,
             "ranges": 0,
             "kind": "video",
+            "meta": {"quality": req_quality or "best"},
             "status": "queued" if start else "paused",
         })
     if extracted.ok:

@@ -33,7 +33,11 @@ class VideoTask(BaseTask):
 
     # ---------------------------------------------------------------- 快照
     def meta_payload(self) -> dict[str, Any]:
-        return {"unit": "byte", "extractor": "yt-dlp"}
+        return {
+            "unit": "byte",
+            "extractor": "yt-dlp",
+            "quality": self.extra.get("quality") or "best",
+        }
 
     # ---------------------------------------------------------------- 生命周期
     async def _run(self) -> None:
@@ -64,6 +68,9 @@ class VideoTask(BaseTask):
                 cookies_browser=str(self._settings.get("cookie_browser") or "") or None,
                 proxy=str(self._settings.get("proxy") or "") or None,
                 connections=self.connections or 8,
+                cookie_file=str(self._settings.get("cookie_file") or "") or None,
+                youtube_guest=bool(self._settings.get("youtube_guest", True)),
+                quality=str(self.extra.get("quality") or "best"),
             )
             # 秒停已由 extractor 的 progress hook 保证：cancel() 返回 True 时 hook
             # 会抛异常中断 yt-dlp。这里只需等待 future 结束，无需再做复杂轮询。

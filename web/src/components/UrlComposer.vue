@@ -24,6 +24,7 @@ const customName = ref("");
 const checksum = ref("");
 const referer = ref("");
 const cookie = ref("");
+const quality = ref("best");
 
 const urls = computed(() => extractUrls(text.value));
 
@@ -92,6 +93,7 @@ async function probe() {
       headers: collectHeaders(),
     });
     result.value = data;
+    quality.value = "best";
     connections.value = data.ranges
       ? Math.min(Number(props.settings.connections) || 8, data.suggested_connections || 8)
       : 1;
@@ -125,7 +127,13 @@ async function submit() {
       headers: collectHeaders(),
       start: true,
     };
-    if (directory.value) base.directory = directory.value;
+    if (effectiveDir.value) {
+      base.directory = effectiveDir.value;
+      rememberDir(effectiveDir.value);
+    }
+    if (result.value?.kind === "video" || result.value?.is_youtube) {
+      base.quality = quality.value;
+    }
     if (customName.value.trim()) base.filename = customName.value.trim();
     if (checksum.value.trim()) {
       base.checksum_type = "sha256";
@@ -141,6 +149,7 @@ async function submit() {
 function reset() {
   text.value = "";
   result.value = null;
+  quality.value = "best";
   customName.value = "";
   checksum.value = "";
   referer.value = "";
@@ -232,14 +241,50 @@ const mirrorLine = computed(() => {
 });
 
 const SAVE_DIR_KEY = "ferry.save_dir";
+const RECENT_DIRS_KEY = "ferry.recent_dirs";
 const directory = ref(localStorage.getItem(SAVE_DIR_KEY) || "");
 const picking = ref(false);
+
+function loadRecentDirs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_DIRS_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((item) => typeof item === "string" && item.trim()).slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
+const recentDirs = ref(loadRecentDirs());
+const effectiveDir = computed(() => directory.value || props.settings.download_dir || "");
+
+function rememberDir(path) {
+  const clean = String(path || "").trim();
+  if (!clean) return;
+  const next = [clean, ...recentDirs.value.filter((item) => item !== clean)].slice(0, 4);
+  recentDirs.value = next;
+  localStorage.setItem(RECENT_DIRS_KEY, JSON.stringify(next));
+}
+
+function selectDir(path) {
+  const clean = String(path || "").trim();
+  if (!clean) return;
+  directory.value = clean;
+  localStorage.setItem(SAVE_DIR_KEY, clean);
+  rememberDir(clean);
+}
+
+function dirLeaf(path) {
+  const clean = String(path || "").replace(/[\\/]+$/, "");
+  if (!clean) return "默认目录";
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || clean;
+}
 
 watch(
   () => props.settings.download_dir,
   (value) => {
     if (value && !directory.value) directory.value = value;
   },
+  { immediate: true },
 );
 
 async function pickFolder() {
@@ -249,13 +294,12 @@ async function pickFolder() {
     let picked = null;
     const bridge = window.pywebview?.api;
     if (bridge?.pick_folder) {
-      picked = await bridge.pick_folder(directory.value || props.settings.download_dir || "");
+      picked = await bridge.pick_folder(effectiveDir.value);
     } else {
-      picked = await api.pickFolder(directory.value || props.settings.download_dir || "");
+      picked = await api.pickFolder(effectiveDir.value);
     }
     if (picked && picked.path) {
-      directory.value = picked.path;
-      localStorage.setItem(SAVE_DIR_KEY, picked.path);
+      selectDir(picked.path);
     }
   } catch (err) {
     emit("notify", err.message || "无法打开选择窗口", "bad");
@@ -264,9 +308,32 @@ async function pickFolder() {
   }
 }
 
+async function openSaveDir() {
+  if (!effectiveDir.value) return;
+  try {
+    await api.reveal(effectiveDir.value);
+  } catch (err) {
+    emit("notify", err.message || "无法打开保存目录", "bad");
+  }
+}
+
+const qualityOptions = computed(() => {
+  const info = result.value;
+  if (!info || (info.kind !== "video" && !info.is_youtube)) return [];
+  const opts = [{ value: "best", label: "最佳画质" }];
+  const list = Array.isArray(info.qualities) && info.qualities.length ? info.qualities : [2160, 1080, 720];
+  for (const h of list) {
+    const label = h >= 2160 ? "4K" : h >= 1440 ? "2K" : `${h}P`;
+    opts.push({ value: String(h), label });
+  }
+  opts.push({ value: "audio", label: "仅音频" });
+  return opts;
+});
+
 const sizeText = computed(() => {
   const info = result.value;
   if (!info) return "";
+  if (info.kind === "video") return info.duration ? formatDuration(info.duration) : "音视频合并";
   if (info.kind === "hls") return `${info.total} 片 · ${formatDuration(info.duration)}`;
   if (info.kind === "torrent") return "开始后解析";
   return info.total ? formatBytes(info.total) : "未知大小";
@@ -275,6 +342,7 @@ const sizeText = computed(() => {
 const segmentLine = computed(() => {
   const info = result.value;
   if (!info) return "";
+  if (info.kind === "video") return info.uploader || (info.is_youtube ? "YouTube" : "视频直下");
   if (info.kind === "hls") return "逐片下载后无损拼接";
   if (info.kind === "torrent") return "磁力 / 种子";
   return info.ranges ? "支持分段" : "不支持分段，将单连接下载";
@@ -320,6 +388,48 @@ defineExpose({
       </button>
     </div>
 
+    <div class="save-bar">
+      <span class="save-label">
+        <AppIcon name="folder" :size="12" />
+        <span>保存到</span>
+      </span>
+      <button
+        type="button"
+        class="save-path mono"
+        :title="effectiveDir || '点击选择保存目录'"
+        @click="pickFolder"
+      >
+        {{ effectiveDir || "默认下载目录" }}
+      </button>
+      <div v-if="recentDirs.length" class="recent-dirs">
+        <button
+          v-for="dir in recentDirs"
+          :key="dir"
+          type="button"
+          class="recent-chip"
+          :class="{ on: effectiveDir === dir }"
+          :title="dir"
+          @click="selectDir(dir)"
+        >
+          {{ dirLeaf(dir) }}
+        </button>
+      </div>
+      <div class="save-actions">
+        <button type="button" class="save-btn" :disabled="picking" @click="pickFolder">
+          {{ picking ? "选择中…" : "选择位置" }}
+        </button>
+        <button
+          v-if="effectiveDir"
+          type="button"
+          class="save-btn subtle"
+          title="在资源管理器中打开保存位置"
+          @click="openSaveDir"
+        >
+          打开
+        </button>
+      </div>
+    </div>
+
     <p v-if="dragging" class="drop-hint">
       <AppIcon name="upload" :size="13" />松开即可导入链接或 .txt 清单并自动解析
     </p>
@@ -329,12 +439,23 @@ defineExpose({
     <Transition name="reveal">
       <div v-if="result" class="preview">
         <div class="ticket-head">
+          <img
+            v-if="result.thumbnail"
+            :src="result.thumbnail"
+            alt=""
+            class="thumb"
+            referrerpolicy="no-referrer"
+          />
           <div class="file-main">
             <p class="name" :title="result.filename">{{ customName || result.filename }}</p>
             <p class="meta mono">
               <span>{{ sizeText }}</span>
               <em>·</em>
               <span>{{ segmentLine }}</span>
+              <template v-if="result.used_guest">
+                <em>·</em>
+                <span class="guest-tag">免登录直下</span>
+              </template>
               <template v-if="result.kind === 'http'">
                 <em>·</em>
                 <span>{{ mirrorLine }}</span>
@@ -344,6 +465,22 @@ defineExpose({
           <div v-if="result.kind !== 'torrent'" class="conns">
             <span class="micro">连接</span>
             <Stepper v-model="connections" :min="1" :max="32" />
+          </div>
+        </div>
+
+        <div v-if="qualityOptions.length" class="quality-bar">
+          <span class="micro q-label">清晰度</span>
+          <div class="q-pills">
+            <button
+              v-for="opt in qualityOptions"
+              :key="opt.value"
+              type="button"
+              class="q-pill"
+              :class="{ on: quality === opt.value }"
+              @click="quality = opt.value"
+            >
+              {{ opt.label }}
+            </button>
           </div>
         </div>
 
@@ -365,8 +502,8 @@ defineExpose({
           <button class="ghost micro" type="button" @click="advanced = !advanced">
             {{ advanced ? "— 收起选项" : "+ 更多选项" }}
           </button>
-          <span class="dest mono" :title="directory || '点击选择保存目录'" @click="pickFolder">
-            <AppIcon name="folder" :size="12" />{{ picking ? "选择中…" : directory || "选择保存目录" }}
+          <span class="dest mono" :title="effectiveDir || '点击选择保存目录'" @click="pickFolder">
+            <AppIcon name="folder" :size="12" />{{ picking ? "选择中…" : effectiveDir || "选择保存目录" }}
           </span>
         </div>
 
@@ -664,6 +801,141 @@ defineExpose({
   border-color: var(--line);
   background: var(--panel);
   color: var(--text);
+}
+
+.save-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 8px;
+  border-top: 1px dashed var(--line);
+  flex-wrap: wrap;
+}
+.save-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  flex: none;
+}
+.save-path {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-2);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+.save-path:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.recent-dirs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.recent-chip {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-3);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.recent-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.recent-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.save-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.save-btn {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.save-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.save-btn.subtle {
+  color: var(--text-2);
+  background: transparent;
+}
+.thumb {
+  width: 96px;
+  height: 54px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.guest-tag {
+  color: var(--ok);
+  font-weight: 600;
+}
+.quality-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.q-label {
+  color: var(--text-3);
+  flex: none;
+}
+.q-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.q-pill {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.q-pill:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.q-pill.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .reveal-enter-active,

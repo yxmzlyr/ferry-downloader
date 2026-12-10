@@ -39,11 +39,23 @@ def _client(request: Request):
 @router.post("/probe")
 async def probe(request: Request, payload: ProbeRequest) -> dict[str, Any]:
     engine = _engine(request)
-    headers = build_headers(str(engine.settings()["user_agent"]), payload.headers)
-    cookies_browser = str(engine.settings().get("cookie_browser") or "") or None
-    proxy = str(engine.settings().get("proxy") or "") or None
+    settings = engine.settings()
+    headers = build_headers(str(settings["user_agent"]), payload.headers)
+    cookies_browser = str(settings.get("cookie_browser") or "") or None
+    cookie_file = str(settings.get("cookie_file") or "") or None
+    youtube_guest = bool(settings.get("youtube_guest", True))
+    proxy = str(settings.get("proxy") or "") or None
     try:
-        return await probe_link(_client(request), payload.url, headers, payload.mirrors[:8], cookies_browser, proxy)
+        return await probe_link(
+            _client(request),
+            payload.url,
+            headers,
+            payload.mirrors[:8],
+            cookies_browser,
+            proxy,
+            cookie_file,
+            youtube_guest,
+        )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -69,6 +81,9 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
             start=payload.start,
             cookies_browser=str(settings.get("cookie_browser") or "") or None,
             proxy=str(settings.get("proxy") or "") or None,
+            cookie_file=str(settings.get("cookie_file") or "") or None,
+            youtube_guest=bool(settings.get("youtube_guest", True)),
+            quality=payload.quality,
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
