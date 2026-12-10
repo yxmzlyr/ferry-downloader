@@ -1,13 +1,20 @@
 {
-  "version": "2.6.0",
-  "url": "ferry-2.6.0.zip",
-  "sha256": "3f3645a20382bdf6a1d4c99e21b83e26adf9b8416cf2aafe290e208d414d9cbf",
-  "notes": "全新 Arc Studio Bento 顶栏双列卡片布局与 5 套实时切换皮肤（极光画框/曜石线框/霜璃浅昼/雾碳流光/纸墨报刊）；新增任务搜索、类型筛选、排序、一键批量控制、快捷限速、单任务限速与重新探测、剪贴板快贴/拖拽导入、右键菜单及代理热生效",
-  "size": 120083882,
+  "version": "2.7.0",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.0/ferry-2.7.0.zip",
+  "sha256": "b6e61595562cc0faf8763eb6b54473e47b16ef52b043be6120fd7b4090ba30a3",
+  "notes": "默认更新源全面切换至 GitHub（支持旧版自动平滑迁移）；新增原生防闪烁圆角窗口（Win11 DWM 硬件圆角 / Win10 UI 线程缩放同步圆角，最大化自动切回直角）；安装器支持自由选择任意盘符目录",
+  "size": 120087822,
   "versions": [
     {
+      "version": "2.7.0",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.0/ferry-2.7.0.zip",
+      "sha256": "b6e61595562cc0faf8763eb6b54473e47b16ef52b043be6120fd7b4090ba30a3",
+      "notes": "默认更新源全面切换至 GitHub（支持旧版自动平滑迁移）；新增原生防闪烁圆角窗口（Win11 DWM 硬件圆角 / Win10 UI 线程缩放同步圆角，最大化自动切回直角）；安装器支持自由选择任意盘符目录",
+      "size": 120087822
+    },
+    {
       "version": "2.6.0",
-      "url": "ferry-2.6.0.zip",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.6.0/ferry-2.6.0.zip",
       "sha256": "3f3645a20382bdf6a1d4c99e21b83e26adf9b8416cf2aafe290e208d414d9cbf",
       "notes": "全新 Arc Studio Bento 顶栏双列卡片布局与 5 套实时切换皮肤（极光画框/曜石线框/霜璃浅昼/雾碳流光/纸墨报刊）；新增任务搜索、类型筛选、排序、一键批量控制、快捷限速、单任务限速与重新探测、剪贴板快贴/拖拽导入、右键菜单及代理热生效",
       "size": 120083882

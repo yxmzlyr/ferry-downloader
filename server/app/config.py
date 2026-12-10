@@ -42,7 +42,7 @@ TASK_WORKSPACE = DATA_DIR / "tasks"
 DB_PATH = DATA_DIR / "duocheng.db"
 
 APP_NAME = "Ferry"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 
 def _default_download_dir() -> Path:
     for drive in ("D:/", "E:/", "F:/", "G:/"):
@@ -80,10 +80,12 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "auto_start": True,
     "bt_port": 6881,
     "bt_upload_limit": 500,
-    "update_source": "https://wbapp-3nrjv5mjdqopscyjlttuvj.app.workbuddy.host/manifest.json?sharecode=CVV7BUQPOX",
+    "update_source": "https://raw.githubusercontent.com/yxmzlyr/ferry-downloader/main/release/manifest.json",
     "ui_theme": "arc",
     "ui_layout": "bento",
 }
+
+LEGACY_UPDATE_HOSTS = ("wbapp-3nrjv5mjdqopscyjlttuvj.app.workbuddy.host",)
 
 # 分段下载的最小切片，低于该体积的切片收益低于开销
 MIN_SEGMENT_SIZE = 512 * 1024

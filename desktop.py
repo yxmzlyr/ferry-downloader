@@ -332,13 +332,85 @@ _WNDPROC_KEEPALIVE: list = []
 _NC_FRAME_STATE: dict = {}
 
 
+def _try_dwm_rounded_corners(handle: int) -> bool:
+    """Windows 11 原生 DWM 硬件圆角 + 阴影；返回 True 表示由 DWM 接管圆角。"""
+    if os.name != "nt" or not handle:
+        return False
+    try:
+        import ctypes
+
+        dwmapi = ctypes.windll.dwmapi
+
+        class MARGINS(ctypes.Structure):
+            _fields_ = [
+                ("cxLeftWidth", ctypes.c_int),
+                ("cxRightWidth", ctypes.c_int),
+                ("cyTopHeight", ctypes.c_int),
+                ("cyBottomHeight", ctypes.c_int),
+            ]
+
+        # 扩展 1px 玻璃底边，让无边框窗口保留原生 DWM 阴影与平滑合成
+        margins = MARGINS(0, 0, 0, 1)
+        dwmapi.DwmExtendFrameIntoClientArea(handle, ctypes.byref(margins))
+
+        # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 (Windows 11 22000+)
+        pref = ctypes.c_int(2)
+        hr = dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        return hr == 0
+    except Exception:
+        return False
+
+
+def _sync_window_rgn(handle: int, state: dict, force: bool = False) -> None:
+    """Windows 10 回退圆角：在 UI 线程 resize 消息里同步更新圆角区域，避免缩放闪烁。"""
+    if os.name != "nt" or not handle or state.get("dwm_round"):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        zoomed = bool(user32.IsZoomed(handle))
+        wr = wintypes.RECT()
+        if not user32.GetWindowRect(handle, ctypes.byref(wr)):
+            return
+        w = wr.right - wr.left
+        h = wr.bottom - wr.top
+        if w <= 0 or h <= 0:
+            return
+        key = (w, h, zoomed)
+        if not force and state.get("rgn_key") == key:
+            return
+        state["rgn_key"] = key
+
+        if zoomed:
+            user32.SetWindowRgn(handle, 0, True)
+            return
+
+        dpi = 96
+        try:
+            got = user32.GetDpiForWindow(handle)
+            if got > 0:
+                dpi = got
+        except Exception:
+            pass
+        # 12px 圆角半径（按 DPI 缩放），CreateRoundRectRgn 右/底需 +1 防 1px 裁边瑕疵
+        diam = max(20, int(round(24 * dpi / 96)))
+        gdi32.CreateRoundRectRgn.restype = ctypes.c_void_p
+        user32.SetWindowRgn.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
+        rgn = gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, diam, diam)
+        if rgn:
+            # bRedraw=False：跟随当前 resize 帧同步提交，彻底消除直角/圆角来回闪动
+            if not user32.SetWindowRgn(handle, rgn, False):
+                gdi32.DeleteObject(rgn)
+    except Exception:
+        pass
+
+
 def _remove_nc_frame(handle: int) -> None:
     """WM_NCCALCSIZE 返回 0：非客户区归零——系统边框不再绘制，WS_THICKFRAME 的
-    缩放热区保留。Electron/Chromium 无边框窗口的同款方案。
-
-    注意：pywebview 在窗口显示后还会重设窗口过程，把我们挂的钩子冲掉，于是
-    7px 系统边框和一条透明标题带会重新出现。这里把状态存进 _NC_FRAME_STATE，
-    交给 _guard_nc_frame 定期检查并重新挂载。
+    缩放热区保留。同时启用稳定圆角（Win11 用 DWM 硬件圆角，Win10 在 wndproc 内同步圆角区域）。
     """
     if os.name != "nt" or not handle:
         return
@@ -351,7 +423,7 @@ def _remove_nc_frame(handle: int) -> None:
             ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
         )
 
-        state = _NC_FRAME_STATE.setdefault(handle, {"prev": 0, "proc": None})
+        state = _NC_FRAME_STATE.setdefault(handle, {"prev": 0, "proc": None, "dwm_round": False, "rgn_key": None})
 
         # 64 位：不显式声明会把指针参数截断成 32 位，原窗口过程收到垃圾
         user32.CallWindowProcW.argtypes = [
@@ -390,9 +462,13 @@ def _remove_nc_frame(handle: int) -> None:
                         area = maximized_work_area(hwnd)
                         if area is not None:
                             ctypes.cast(lparam, ctypes.POINTER(wintypes.RECT))[0] = area
-                    # 两种情况都返回 0 且不改矩形，系统就把客户区当成整个窗口
                     return 0
-                return user32.CallWindowProcW(state["prev"], hwnd, msg, wparam, lparam)
+                res = user32.CallWindowProcW(state["prev"], hwnd, msg, wparam, lparam)
+                if msg in (0x0005, 0x0047):  # WM_SIZE / WM_WINDOWPOSCHANGED：与缩放帧同步更新圆角
+                    _sync_window_rgn(hwnd, state)
+                elif msg == 0x0232:  # WM_EXITSIZEMOVE：拖拽结束兜底校准一次
+                    _sync_window_rgn(hwnd, state, force=True)
+                return res
             except Exception:
                 return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
@@ -408,7 +484,11 @@ def _remove_nc_frame(handle: int) -> None:
         state["prev"] = user32.GetWindowLongPtrW(handle, gwlp)
         _WNDPROC_KEEPALIVE.append(proc)
         user32.SetWindowLongPtrW(handle, gwlp, ctypes.cast(proc, ctypes.c_void_p).value or 0)
-        _bootlog("nc frame removed (WM_NCCALCSIZE hook)")
+        state["dwm_round"] = _try_dwm_rounded_corners(handle)
+        if not state["dwm_round"]:
+            _sync_window_rgn(handle, state, force=True)
+        user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)  # FRAMECHANGED
+        _bootlog(f"nc frame removed (WM_NCCALCSIZE hook, dwm_round={state['dwm_round']})")
     except Exception as exc:
         _bootlog(f"nc frame failed: {exc!r}")
 
@@ -442,6 +522,8 @@ def _guard_nc_frame(handle: int, seconds: float = 0.0) -> None:
                 state["prev"] = current
                 user32.SetWindowLongPtrW(handle, -4, ours)
                 user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)  # FRAMECHANGED
+                if not state.get("dwm_round"):
+                    _sync_window_rgn(handle, state, force=True)
                 reapplied += 1
                 _bootlog(f"nc frame hook re-installed #{reapplied}")
             else:
@@ -743,7 +825,7 @@ def main() -> None:
         width=1320,
         height=860,
         min_size=(980, 660),
-        background_color="#efece4",
+        background_color="#e6ecfa",
         text_select=True,
         frameless=True,
         easy_drag=False,

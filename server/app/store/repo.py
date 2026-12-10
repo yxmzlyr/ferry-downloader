@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any
 
-from ..config import DEFAULT_SETTINGS
+from ..config import DEFAULT_SETTINGS, LEGACY_UPDATE_HOSTS
 from .db import Database
 
 TASK_FIELDS = (
@@ -179,6 +179,16 @@ class SettingsRepo:
                 values[key] = json.loads(row["value"])
             except json.JSONDecodeError:
                 continue
+        # 旧版默认 WorkBuddy 更新源自动平滑迁移到新的 GitHub 更新源
+        src = str(values.get("update_source") or "")
+        if any(host in src for host in LEGACY_UPDATE_HOSTS):
+            new_src = str(DEFAULT_SETTINGS["update_source"])
+            values["update_source"] = new_src
+            self._db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ("update_source", json.dumps(new_src, ensure_ascii=False)),
+            )
         return values
 
     def all(self) -> dict[str, Any]:

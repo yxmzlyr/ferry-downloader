@@ -23,6 +23,13 @@ const filter = ref("all");
 const selectedId = ref(null);
 const settingsOpen = ref(false);
 const taskListRef = ref(null);
+const isMaximized = ref(false);
+
+function syncMaxState() {
+  isMaximized.value =
+    window.outerWidth >= window.screen.availWidth - 4 &&
+    window.outerHeight >= window.screen.availHeight - 4;
+}
 
 const ctxMenu = ref({ open: false, x: 0, y: 0, task: null });
 
@@ -195,17 +202,20 @@ function onKey(event) {
 }
 
 onMounted(() => {
+  syncMaxState();
+  window.addEventListener("resize", syncMaxState);
   window.addEventListener("keydown", onKey);
   window.addEventListener("click", closeContext);
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("resize", syncMaxState);
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("click", closeContext);
 });
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ maximized: isMaximized }">
     <TitleBar
       :theme="theme"
       :connected="connected"
@@ -421,6 +431,12 @@ onBeforeUnmount(() => {
   height: 100vh;
   padding: 0 10px 10px;
   overflow: hidden;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--canvas-border);
+}
+.shell.maximized {
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .workspace-card {
