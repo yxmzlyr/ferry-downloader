@@ -61,12 +61,79 @@ def child_env() -> dict:
     return env
 
 
+def _read_existing_install_dir() -> Path | None:
+    try:
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Ferry"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            raw, _ = winreg.QueryValueEx(key, "InstallLocation")
+            text = str(raw or "").strip()
+            if text:
+                candidate = Path(text)
+                if candidate.drive and Path(candidate.drive + "\\").exists():
+                    return candidate
+    except OSError:
+        pass
+    return None
+
+
+def default_install_dir() -> Path:
+    """默认安装路径：优先已有安装目录，其次非系统盘（D:/E:/F:/G:），最后回退 %LOCALAPPDATA%。"""
+    existing = _read_existing_install_dir()
+    if existing:
+        return existing
+    for drive in ("D:/", "E:/", "F:/", "G:/"):
+        root = Path(drive)
+        if root.exists():
+            return root / APP_NAME
+    return Path(os.environ["LOCALAPPDATA"]) / "Programs" / APP_NAME
+
+
+def normalize_target_dir(raw: str | Path) -> Path:
+    """规范化用户选择的目录：避免直接装进盘符根目录或覆盖已有父目录。"""
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        return default_install_dir()
+    path = Path(text).expanduser()
+    try:
+        path = path.resolve(strict=False)
+    except OSError:
+        pass
+    # 选中盘符根目录（如 D:\）或现有非 Ferry 目录时，自动补一层 \Ferry，避免替换整个目录
+    if path.parent == path:
+        return path / APP_NAME
+    if path.name.lower() != APP_NAME.lower() and path.exists() and not (path / "Ferry.exe").exists():
+        try:
+            if any(path.iterdir()):
+                return path / APP_NAME
+        except OSError:
+            return path / APP_NAME
+    return path
+
+
+def validate_target_dir(path: Path) -> str:
+    """校验安装路径是否合法，返回空字符串表示通过。"""
+    if not path.is_absolute():
+        return "安装路径必须是完整绝对路径（例如 D:\\Ferry）。"
+    if path.parent == path:
+        return f"不能直接安装到磁盘根目录（{path}），请指定子文件夹（例如 {path / APP_NAME}）。"
+    drive_root = Path(path.drive + "\\") if path.drive else None
+    if drive_root and not drive_root.exists():
+        return f"目标磁盘不存在：{path.drive}"
+    return ""
+
+
 def target_dir() -> Path:
-    # FERRY_INSTALL_DIR 供诊断/便携安装使用，正常安装不设置
+    # 命令行 --dir=xxx 或 FERRY_INSTALL_DIR 优先
+    for idx, arg in enumerate(sys.argv[1:]):
+        low = arg.lower()
+        if low.startswith("--dir="):
+            return normalize_target_dir(arg.split("=", 1)[1])
+        if low == "--dir" and idx + 2 < len(sys.argv):
+            return normalize_target_dir(sys.argv[idx + 2])
     override = os.environ.get("FERRY_INSTALL_DIR")
     if override:
         return Path(override)
-    return Path(os.environ["LOCALAPPDATA"]) / "Programs" / APP_NAME
+    return default_install_dir()
 
 
 def log_path() -> Path:
@@ -81,7 +148,10 @@ def log(message: str) -> None:
     global _LOGFILE
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}"
     try:
-        _LOGFILE = _LOGFILE or open(log_path(), "a", encoding="utf-8")
+        if _LOGFILE is None:
+            p = log_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            _LOGFILE = open(p, "a", encoding="utf-8")
         _LOGFILE.write(line + "\n")
         _LOGFILE.flush()
     except Exception:
@@ -103,6 +173,161 @@ def ask(title: str, text: str) -> bool:
         return ctypes.windll.user32.MessageBoxW(0, text, title, 0x4 | 0x20 | 0x10000) == 6
     except Exception:
         return True
+
+
+def _welcome_dialog_script() -> str:
+    return r"""
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$version = $env:FERRY_VERSION
+$initial = $env:FERRY_DEFAULT_DIR
+$outFile = $env:FERRY_PICK_OUT
+
+$f = New-Object System.Windows.Forms.Form
+$f.Text = "安装 Ferry $version"
+$f.ClientSize = New-Object System.Drawing.Size(520, 232)
+$f.StartPosition = 'CenterScreen'
+$f.FormBorderStyle = 'FixedDialog'
+$f.MaximizeBox = $false
+$f.MinimizeBox = $false
+$f.BackColor = [System.Drawing.Color]::FromArgb(247, 248, 252)
+$f.TopMost = $true
+
+$title = New-Object System.Windows.Forms.Label
+$title.Text = "安装 Ferry $version"
+$title.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 13, [System.Drawing.FontStyle]::Bold)
+$title.ForeColor = [System.Drawing.Color]::FromArgb(22, 24, 38)
+$title.SetBounds(24, 18, 470, 28)
+
+$sub = New-Object System.Windows.Forms.Label
+$sub.Text = '可自由选择任意磁盘目录（安装前自动关闭运行中的 Ferry，保留原有记录与设置）'
+$sub.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
+$sub.ForeColor = [System.Drawing.Color]::FromArgb(95, 102, 122)
+$sub.SetBounds(24, 48, 472, 22)
+
+$lbl = New-Object System.Windows.Forms.Label
+$lbl.Text = '安装位置：'
+$lbl.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5)
+$lbl.ForeColor = [System.Drawing.Color]::FromArgb(30, 34, 48)
+$lbl.SetBounds(24, 84, 90, 22)
+
+$tb = New-Object System.Windows.Forms.TextBox
+$tb.Text = $initial
+$tb.Font = New-Object System.Drawing.Font('Consolas', 10)
+$tb.SetBounds(24, 108, 382, 26)
+
+$browse = New-Object System.Windows.Forms.Button
+$browse.Text = '浏览...'
+$browse.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
+$browse.SetBounds(414, 107, 82, 28)
+
+$space = New-Object System.Windows.Forms.Label
+$space.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 8.5)
+$space.ForeColor = [System.Drawing.Color]::FromArgb(91, 92, 230)
+$space.SetBounds(24, 140, 472, 20)
+
+$updateSpace = {
+  try {
+    $raw = $tb.Text.Trim()
+    if ($raw.Length -ge 2 -and $raw[1] -eq ':') {
+      $drv = New-Object System.IO.DriveInfo($raw.Substring(0, 1))
+      if ($drv.IsReady) {
+        $gb = [math]::Round($drv.AvailableFreeSpace / 1GB, 1)
+        $space.Text = "$($drv.Name) 可用空间：$gb GB（约需 350 MB）"
+        return
+      }
+    }
+    $space.Text = '请输入有效的本地磁盘路径，例如 D:\Ferry'
+  } catch {
+    $space.Text = ''
+  }
+}
+$tb.Add_TextChanged($updateSpace)
+& $updateSpace
+
+$browse.Add_Click({
+  $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+  $dlg.Description = '选择 Ferry 安装目录（若选其他文件夹，将在其下创建 Ferry 子目录）'
+  $dlg.ShowNewFolderButton = $true
+  if ($tb.Text -and (Test-Path $tb.Text)) {
+    $dlg.SelectedPath = $tb.Text
+  } elseif ($tb.Text) {
+    $p = Split-Path -Parent $tb.Text
+    if ($p -and (Test-Path $p)) { $dlg.SelectedPath = $p }
+  }
+  if ($dlg.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) {
+    $picked = $dlg.SelectedPath.TrimEnd('\')
+    if (-not $picked.ToLower().EndsWith('\ferry') -and $picked.ToLower() -ne 'ferry') {
+      $picked = $picked + '\Ferry'
+    }
+    $tb.Text = $picked
+  }
+})
+
+$okBtn = New-Object System.Windows.Forms.Button
+$okBtn.Text = '开始安装'
+$okBtn.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5, [System.Drawing.FontStyle]::Bold)
+$okBtn.BackColor = [System.Drawing.Color]::FromArgb(91, 92, 230)
+$okBtn.ForeColor = [System.Drawing.Color]::White
+$okBtn.FlatStyle = 'Flat'
+$okBtn.FlatAppearance.BorderSize = 0
+$okBtn.SetBounds(300, 178, 102, 34)
+$okBtn.DialogResult = [System.Windows.Forms.DialogResult]::OK
+
+$cancelBtn = New-Object System.Windows.Forms.Button
+$cancelBtn.Text = '取消'
+$cancelBtn.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5)
+$cancelBtn.SetBounds(412, 178, 84, 34)
+$cancelBtn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+
+$f.AcceptButton = $okBtn
+$f.CancelButton = $cancelBtn
+$f.Controls.AddRange(@($title, $sub, $lbl, $tb, $browse, $space, $okBtn, $cancelBtn))
+
+if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  [System.IO.File]::WriteAllText($outFile, $tb.Text.Trim(), [System.Text.Encoding]::UTF8)
+}
+"""
+
+
+def choose_install_dir(version: str, default_dir: Path) -> Path | None:
+    """显示可选择任意盘符/目录的安装欢迎窗；取消返回 None。"""
+    import tempfile
+
+    out_file = Path(tempfile.gettempdir()) / f"ferry-install-dir-{os.getpid()}.txt"
+    try:
+        out_file.unlink(missing_ok=True)
+    except OSError:
+        pass
+    env = child_env()
+    env["FERRY_VERSION"] = version
+    env["FERRY_DEFAULT_DIR"] = str(default_dir)
+    env["FERRY_PICK_OUT"] = str(out_file)
+    encoded = base64.b64encode(_welcome_dialog_script().encode("utf-16le")).decode("ascii")
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            env=env,
+            creationflags=NO_WINDOW,
+            check=False,
+        )
+        if out_file.exists():
+            picked = out_file.read_text("utf-8-sig").strip()
+            out_file.unlink(missing_ok=True)
+            if picked:
+                return normalize_target_dir(picked)
+        return None
+    except Exception as exc:
+        log(f"welcome dialog failed: {exc!r}")
+        ok = ask(
+            f"安装 Ferry {version}",
+            f"即将把 Ferry {version} 安装到：\n{default_dir}\n\n"
+            "安装前会自动关闭正在运行的 Ferry，原有下载记录与设置会保留。\n\n"
+            "现在开始安装吗？",
+        )
+        return default_dir if ok else None
 
 
 # --------------------------------------------------------------------- 进度窗口
@@ -301,16 +526,22 @@ def _rmdir(path: Path) -> None:
         pass
 
 
-def install(progress: Progress) -> tuple[bool, str]:
+def install(progress: Progress, target: Path | None = None) -> tuple[bool, str]:
     payload = resource("ferry-app.zip")
     if not payload.exists():
         return False, f"安装包缺少 payload：{payload}"
 
-    target = target_dir()
+    target = target or target_dir()
+    invalid = validate_target_dir(target)
+    if invalid:
+        return False, invalid
     parent = target.parent
-    parent.mkdir(parents=True, exist_ok=True)
-    staging = parent / f"{APP_NAME}.new"
-    backup = parent / f"{APP_NAME}.bak"
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return False, f"无法创建目标目录（权限不足或路径无效）：{exc}"
+    staging = parent / f"{target.name}.new"
+    backup = parent / f"{target.name}.bak"
 
     # 1) 清场地：上一次失败留下的临时/备份目录
     _rmdir(staging)
@@ -392,18 +623,19 @@ def _write_uninstall(target: Path) -> None:
 
 
 def _shortcuts(target: Path) -> None:
+    safe_target = str(target).replace("'", "''")
     script = (
         "$ws = New-Object -ComObject WScript.Shell\n"
         "$desktop = $ws.SpecialFolders('Desktop')\n"
         f"$sc = $ws.CreateShortcut($desktop + '\\{APP_NAME}.lnk')\n"
-        f"$sc.TargetPath = '{target}\\Ferry.exe'\n"
-        f"$sc.WorkingDirectory = '{target}'\n"
+        f"$sc.TargetPath = '{safe_target}\\Ferry.exe'\n"
+        f"$sc.WorkingDirectory = '{safe_target}'\n"
         "$sc.Save()\n"
         f"$sm = $env:APPDATA + '\\Microsoft\\Windows\\Start Menu\\Programs\\{APP_NAME}'\n"
         "New-Item -ItemType Directory -Force $sm | Out-Null\n"
         "$sc2 = $ws.CreateShortcut($sm + '\\Ferry.lnk')\n"
-        f"$sc2.TargetPath = '{target}\\Ferry.exe'\n"
-        f"$sc2.WorkingDirectory = '{target}'\n"
+        f"$sc2.TargetPath = '{safe_target}\\Ferry.exe'\n"
+        f"$sc2.WorkingDirectory = '{safe_target}'\n"
         "$sc2.Save()\n"
     )
     try:
@@ -459,18 +691,22 @@ def main() -> int:
     with zipfile.ZipFile(payload) as zf:
         version = _payload_version(zf)
     target = target_dir()
-    log(f"target={target} version={version}")
+    log(f"default_target={target} version={version}")
 
     if not silent:
-        ok = ask(
-            f"安装 Ferry {version}",
-            f"即将把 Ferry {version} 安装到：\n{target}\n\n"
-            "安装前会自动关闭正在运行的 Ferry，原有下载记录与设置会保留。\n\n"
-            "现在开始安装吗？",
-        )
-        if not ok:
-            log("cancelled by user at welcome")
-            return 0
+        while True:
+            picked = choose_install_dir(version, target)
+            if picked is None:
+                log("cancelled by user at welcome")
+                return 0
+            err = validate_target_dir(picked)
+            if err:
+                alert("安装路径无效", err, flags=0x30)
+                target = picked
+                continue
+            target = picked
+            break
+    log(f"chosen_target={target}")
 
     if not stop_running():
         alert(
@@ -484,7 +720,7 @@ def main() -> int:
     if not silent:
         progress.start()
 
-    ok, message = install(progress)
+    ok, message = install(progress, target=target)
     progress.stop()
 
     if not ok:

@@ -90,6 +90,24 @@ class InstallerTests(unittest.TestCase):
         problem = self.sm.verify(staging)
         self.assertIn("过少", problem)
 
+    def test_normalize_and_validate_custom_target_dir(self):
+        # 选盘符根目录时自动补一层 \Ferry，避免替换整个磁盘
+        self.assertEqual(self.sm.normalize_target_dir("D:\\").name, "Ferry")
+        # 选已存在且非空的普通目录时自动追加 \Ferry
+        busy_dir = Path(self._tmp.name) / "Software"
+        busy_dir.mkdir()
+        (busy_dir / "other.txt").write_text("keep", encoding="utf-8")
+        self.assertEqual(self.sm.normalize_target_dir(busy_dir), busy_dir.resolve() / "Ferry")
+        # 自定义全新子目录应原样保留
+        custom = Path(self._tmp.name) / "MyCustomFerry"
+        self.assertEqual(self.sm.normalize_target_dir(custom), custom.resolve())
+        # 禁止直接把根目录传给 validate_target_dir
+        self.assertTrue(self.sm.validate_target_dir(Path("D:\\")))
+        # 显式传入 target 参数可直接安装到指定目录
+        ok, msg = self.sm.install(_NoopProgress(), target=custom)
+        self.assertTrue(ok, msg)
+        self.assertTrue((custom / "Ferry.exe").is_file())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
