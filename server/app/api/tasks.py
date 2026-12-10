@@ -73,6 +73,8 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     task = engine.create(record, autostart=payload.start)
+    # 立即推送一次 SSE 快照，点击开始下载后卡片秒出，无需等下一个 500ms tick
+    engine._broadcast(engine.snapshot())  # noqa: SLF001
     return task.snapshot()
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -18,6 +19,8 @@ from . import lanzou  # noqa: F401  # 导入即把网盘解析器注册进 resol
 MAGNET_PREFIX = "magnet:?"
 HLS_SUFFIXES = (".m3u8", ".m3u")
 TORRENT_SUFFIXES = (".torrent",)
+_PROBE_CACHE_TTL = 120.0
+_PROBE_CACHE: dict[tuple[str, tuple[tuple[str, str], ...], tuple[str, ...]], tuple[float, dict[str, Any]]] = {}
 
 
 def detect_kind(url: str) -> str:
@@ -190,9 +193,15 @@ async def probe_link(
             "note": f"分片式流媒体，共 {len(playlist.segments)} 片，约 {playlist.duration / 60:.0f} 分钟",
         }
 
+    key = (url, tuple(sorted((k, str(v)) for k, v in headers.items())), tuple(mirrors or ()))
+    now = time.monotonic()
+    cached = _PROBE_CACHE.get(key)
+    if cached and (now - cached[0]) < _PROBE_CACHE_TTL:
+        return dict(cached[1])
+
     result = await probe_all(client, url, headers, mirrors or [])
     primary = result.primary
-    return {
+    out = {
         "kind": "http",
         "filename": resolved_name or primary.filename,
         "total": primary.total,
@@ -206,6 +215,10 @@ async def probe_link(
         "mirrors": [item.as_dict() for item in result.mirrors],
         "usable_mirrors": [item.url for item in result.usable_mirrors],
     }
+    if len(_PROBE_CACHE) >= 64:
+        _PROBE_CACHE.clear()
+    _PROBE_CACHE[key] = (now, out)
+    return dict(out)
 
 
 async def build_record(
@@ -240,7 +253,7 @@ async def build_record(
             ),
             "directory": str(directory),
             "total": 0,
-            "connections": 0,
+            "connections": max(4, min(int(connections or 8), 16)),
             "headers": headers,
             "checksum_type": checksum_type,
             "checksum": checksum,

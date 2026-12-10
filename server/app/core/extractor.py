@@ -13,8 +13,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import threading
+import time
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +38,20 @@ except Exception:
 # 只在这些协议/站点形态下才值得尝试页面提取；纯直链直接跳过
 _PAGE_HINTS = ("watch", "video", "play", "/v/", "bilibili.com/video", "youtu.be", "youtube.com", "/ep")
 _EXTRACT_TIMEOUT = 25.0  # 提取超时上限：宁可回退为直链，也不能让创建任务卡死
+_EXTRACT_CACHE_TTL = 300.0
+_EXTRACT_CACHE: dict[tuple[str, str, str], tuple[float, "Extraction"]] = {}
+
+
+def _effective_proxy(proxy: str | None) -> str | None:
+    """用户未显式配置代理时，自动复用 Windows 系统代理（如 Clash/v2rayN）。"""
+    text = str(proxy or "").strip()
+    if text:
+        return text
+    try:
+        proxies = urllib.request.getproxies()
+        return proxies.get("https") or proxies.get("http") or None
+    except Exception:
+        return None
 
 
 @dataclass
@@ -113,8 +130,9 @@ def _extract_sync(url: str, user_agent: str, cookies_browser: str | None = None,
     }
     if user_agent:
         opts["http_headers"] = {"User-Agent": user_agent}
-    if proxy:
-        opts["proxy"] = proxy
+    eff_proxy = _effective_proxy(proxy)
+    if eff_proxy:
+        opts["proxy"] = eff_proxy
     _apply_browser_cookies(opts, cookies_browser)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -179,7 +197,7 @@ def _extract_sync(url: str, user_agent: str, cookies_browser: str | None = None,
 
 
 async def try_extract(url: str, user_agent: str = "", cookies_browser: str | None = None, proxy: str | None = None) -> Extraction:
-    """入口：判断是否值得提取 → 线程池里跑 → 失败回退。
+    """入口：判断是否值得提取 → 命中缓存秒返回 / 线程池里跑 → 失败回退。
 
     返回 ok=False 时调用方应把 url 当作普通直链继续处理。
     """
@@ -189,11 +207,24 @@ async def try_extract(url: str, user_agent: str = "", cookies_browser: str | Non
         return Extraction(ok=False)
     if not _supports(url):
         return Extraction(ok=False)
+
+    eff_proxy = _effective_proxy(proxy)
+    key = (url.strip(), cookies_browser or "", eff_proxy or "")
+    now = time.monotonic()
+    cached = _EXTRACT_CACHE.get(key)
+    if cached and (now - cached[0]) < _EXTRACT_CACHE_TTL:
+        return cached[1]
+
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(_extract_sync, url, user_agent, cookies_browser, proxy),
+        res = await asyncio.wait_for(
+            asyncio.to_thread(_extract_sync, url, user_agent, cookies_browser, eff_proxy),
             timeout=_EXTRACT_TIMEOUT,
         )
+        if res.ok or res.needs_ffmpeg:
+            if len(_EXTRACT_CACHE) >= 64:
+                _EXTRACT_CACHE.clear()
+            _EXTRACT_CACHE[key] = (now, res)
+        return res
     except (asyncio.TimeoutError, Exception):  # noqa: BLE001 - 提取失败一律回退
         return Extraction(ok=False)
 
@@ -211,16 +242,13 @@ def _download_sync(
     directory: str,
     filename: str | None,
     user_agent: str,
-    progress: Callable[[int, int], None],
+    progress: Callable[..., None],
     cancel: Callable[[], bool],
     cookies_browser: str | None = None,
     proxy: str | None = None,
+    connections: int = 8,
 ) -> DownloadResult:
-    """在线程里跑 yt-dlp 的完整下载（含 ffmpeg 合并）。
-
-    progress(downloaded, total) 在下载/合并过程中被多次回调；cancel() 返回 True
-    时立即中断（用于任务暂停/取消）。返回最终文件路径或错误。
-    """
+    """在线程里跑 yt-dlp 的完整下载（含并发分片 + 抗限速分块 + ffmpeg 合并）。"""
     if not _HAS_YTDLP:
         return DownloadResult(ok=False, error="yt-dlp 未安装")
     if not _FFMPEG:
@@ -231,16 +259,47 @@ def _download_sync(
     class _Cancelled(Exception):
         """任务暂停/取消时由 progress hook 抛出，立即中断 yt-dlp 下载。"""
 
+    try:
+        param_count = len(inspect.signature(progress).parameters)
+        accepts_speed = param_count >= 3 or any(
+            p.kind in (inspect.Parameter.VAR_POSITIONAL,)
+            for p in inspect.signature(progress).parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_speed = False
+
+    def _emit_progress(downloaded: int, total: int, speed: int) -> None:
+        if accepts_speed:
+            progress(downloaded, total, speed)
+        else:
+            progress(downloaded, total)
+
+    stream_state = {"completed": 0, "cur": 0}
+
     def hook(d: dict[str, Any]) -> None:
         # 秒停：进度回调里一旦发现取消信号就抛异常，yt-dlp 会当场中断
         if cancel():
             raise _Cancelled()
         status = d.get("status")
         if status == "downloading":
-            downloaded = d.get("downloaded_bytes") or 0
-            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            progress(downloaded, total)
+            cur_dl = int(d.get("downloaded_bytes") or 0)
+            stream_state["cur"] = cur_dl
+            stream_total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+            if not stream_total:
+                frag_cnt = int(d.get("fragment_count") or 0)
+                frag_idx = max(int(d.get("fragment_index") or 1), 1)
+                if frag_cnt > 0 and cur_dl > 0:
+                    stream_total = int(cur_dl * frag_cnt / frag_idx)
+            total = (stream_state["completed"] + stream_total) if stream_total > 0 else 0
+            speed = int(d.get("speed") or 0)
+            _emit_progress(stream_state["completed"] + cur_dl, total, speed)
+        elif status == "finished":
+            finished_bytes = int(d.get("total_bytes") or d.get("downloaded_bytes") or stream_state["cur"] or 0)
+            stream_state["completed"] += finished_bytes
+            stream_state["cur"] = 0
+            _emit_progress(stream_state["completed"], stream_state["completed"], 0)
 
+    frag_conns = max(4, min(int(connections or 8), 16))
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -251,12 +310,22 @@ def _download_sync(
         "ffmpeg_location": _FFMPEG,
         "progress_hooks": [hook],
         "noprogress": True,
-        "socket_timeout": 30,
+        "socket_timeout": 25,
+        # 提速关键：并发拉取 HLS/DASH 分片 + 10MB HTTP 分块绕过单流限速
+        "concurrent_fragment_downloads": frag_conns,
+        "http_chunk_size": 10 * 1024 * 1024,
+        "buffersize": 1024 * 1024,
+        "retries": 10,
+        "fragment_retries": 10,
+        "file_access_retries": 5,
+        "continuedl": True,
+        "merge_output_format": "mp4",
     }
     if user_agent:
         opts["http_headers"] = {"User-Agent": user_agent}
-    if proxy:
-        opts["proxy"] = proxy
+    eff_proxy = _effective_proxy(proxy)
+    if eff_proxy:
+        opts["proxy"] = eff_proxy
     _apply_browser_cookies(opts, cookies_browser)
 
     # 记录目录里已有的文件，下载完成后用「新增文件」定位产物（合并/封装阶段可能产生临时文件）
@@ -328,13 +397,14 @@ def download(
     directory: str,
     filename: str | None,
     user_agent: str,
-    progress: Callable[[int, int], None],
+    progress: Callable[..., None],
     cancel: Callable[[], bool],
     cookies_browser: str | None = None,
     proxy: str | None = None,
+    connections: int = 8,
 ) -> asyncio.Future:
     """把 yt-dlp 下载丢进线程池，返回一个可 await 的 Future。"""
     return asyncio.get_event_loop().run_in_executor(
         None,
-        _download_sync, url, directory, filename, user_agent, progress, cancel, cookies_browser, proxy,
+        _download_sync, url, directory, filename, user_agent, progress, cancel, cookies_browser, proxy, connections,
     )

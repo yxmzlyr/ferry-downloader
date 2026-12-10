@@ -84,11 +84,26 @@ def test_download_passes_proxy_to_ydl():
             "https://youtu.be/abc", tmp, None, "UA",
             progress=lambda a, b: None, cancel=lambda: False,
             proxy="socks5://127.0.0.1:1080",
+            connections=12,
         )
     finally:
         ctx.__exit__(None, None, None)
     opts = mgr.call_args[0][0]
     assert opts.get("proxy") == "socks5://127.0.0.1:1080"
+    assert opts.get("concurrent_fragment_downloads") == 12
+    assert opts.get("http_chunk_size") == 10 * 1024 * 1024
+
+
+def test_try_extract_uses_ttl_cache():
+    import asyncio
+
+    extractor._EXTRACT_CACHE.clear()
+    fake_ext = extractor.Extraction(ok=False, title="Demo Video", needs_ffmpeg=True)
+    with mock.patch.object(extractor, "_extract_sync", return_value=fake_ext) as mocked:
+        r1 = asyncio.run(extractor.try_extract("https://www.youtube.com/watch?v=cache123", "UA", proxy="http://127.0.0.1:7897"))
+        r2 = asyncio.run(extractor.try_extract("https://www.youtube.com/watch?v=cache123", "UA", proxy="http://127.0.0.1:7897"))
+    assert r1.needs_ffmpeg and r2.needs_ffmpeg
+    assert mocked.call_count == 1, f"expected cached hit, got {mocked.call_count}"
 
 
 def _mock_ydl(info: dict):

@@ -42,11 +42,14 @@ class VideoTask(BaseTask):
             self._persist(status="downloading")
             self._cancelled = False
 
-            def on_progress(downloaded: int, total: int) -> None:
+            def on_progress(downloaded: int, total: int, speed: int = 0) -> None:
                 # 进度回调来自下载线程，直接写回任务字段（GIL 保护下的简单赋值）
                 if total:
                     self.total = total
                 self._downloaded = downloaded
+                if speed > 0:
+                    self.speed = int(speed)
+                    self._last_bytes = downloaded
 
             def is_cancelled() -> bool:
                 return self._cancelled or self.stop.is_set()
@@ -60,6 +63,7 @@ class VideoTask(BaseTask):
                 cancel=is_cancelled,
                 cookies_browser=str(self._settings.get("cookie_browser") or "") or None,
                 proxy=str(self._settings.get("proxy") or "") or None,
+                connections=self.connections or 8,
             )
             # 秒停已由 extractor 的 progress hook 保证：cancel() 返回 True 时 hook
             # 会抛异常中断 yt-dlp。这里只需等待 future 结束，无需再做复杂轮询。

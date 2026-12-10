@@ -1,10 +1,17 @@
 {
-  "version": "2.7.3",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.3/ferry-2.7.3.zip",
-  "sha256": "01df3f0ecdc66ab4664aaaaf33e6d5d7b36e2f9d86e341684e3991f9e8f3fd95",
-  "notes": "自更新下载支持 HTTP Range 断点续传与 6 次断线自动重试，彻底解决跨网/直连 GitHub 下载大更新包时 ReadError 中断失败问题；下载失败后保留断点并支持一键重试下载",
-  "size": 120090775,
+  "version": "2.7.4",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.4/ferry-2.7.4.zip",
+  "sha256": "58d533c9f0907612e2f3246129e21cdcfe611e57c7d42d63d802ec2cca56454c",
+  "notes": "大幅优化视频下载速度与响应体验：新增解析结果缓存与任务创建即时 SSE 广播（点击下载秒出卡片，消除重复解析等待）；视频下载启用 8–16 路并发分片 + 10MB 分块抗限速 + 自动复用系统代理 + 多流进度/总大小精确估算",
+  "size": 120093692,
   "versions": [
+    {
+      "version": "2.7.4",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.4/ferry-2.7.4.zip",
+      "sha256": "58d533c9f0907612e2f3246129e21cdcfe611e57c7d42d63d802ec2cca56454c",
+      "notes": "大幅优化视频下载速度与响应体验：新增解析结果缓存与任务创建即时 SSE 广播（点击下载秒出卡片，消除重复解析等待）；视频下载启用 8–16 路并发分片 + 10MB 分块抗限速 + 自动复用系统代理 + 多流进度/总大小精确估算",
+      "size": 120093692
+    },
     {
       "version": "2.7.3",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.3/ferry-2.7.3.zip",
