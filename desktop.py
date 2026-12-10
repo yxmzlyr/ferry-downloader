@@ -1,0 +1,881 @@
+"""桌面入口：拉起本地服务 + 原生窗口（WebView2）。打包后双击即用。
+
+性能要点：
+- 窗口先于服务创建（加载页秒开），服务就绪后再切到应用页面；
+- create_app / libtorrent 都在服务线程里才加载，不挡窗口出现；
+- 拖拽走 Win32 原生模态循环（WM_NCLBUTTONDOWN + HTCAPTION），不逐事件过 JS 桥。
+"""
+from __future__ import annotations
+
+import os
+import socket
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+if not getattr(sys, "frozen", False):
+    sys.path.insert(0, str(BASE / "server"))
+
+# 双击 / ShellExecute 启动时没有标准句柄，windowed 模式下 stdout/stderr 为 None，
+# uvicorn 配置日志格式化器时调用 isatty() 会直接崩溃 —— 先补上空设备。
+for _stream_name in ("stdout", "stderr"):
+    if getattr(sys, _stream_name) is None:
+        setattr(sys, _stream_name, open(os.devnull, "w", encoding="utf-8"))
+
+import uvicorn  # noqa: E402
+
+from app.config import APP_NAME, DATA_DIR, FROZEN  # noqa: E402
+
+PREFERRED_PORT = 8899
+
+# 诊断开关：设置 FERRY_STACK_DUMP=1 后，卡住 8 秒就会把所有线程栈写进
+# D:////Ferry数据////stacks.log，用来定位「整个进程没响应」到底卡在哪一行。
+if os.environ.get("FERRY_STACK_DUMP") == "1":
+    import faulthandler as _faulthandler
+
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _STACK_FILE = open(DATA_DIR / "stacks.log", "w", encoding="utf-8")
+        _faulthandler.dump_traceback_later(8, repeat=True, file=_STACK_FILE)
+    except Exception:
+        pass
+
+LOADING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{height:100%;margin:0;background:#efece4;color:#17181a;
+font-family:'Segoe UI','Microsoft YaHei',sans-serif}
+.stage{height:100%;display:grid;place-items:center;padding:24px}
+.box{text-align:center;width:100%;max-width:520px}
+.brand{font-size:22px;letter-spacing:.32em;color:#17181a}
+.sub{margin-top:12px;font-size:11px;letter-spacing:.2em;color:#6b6960}
+.tip{margin-top:8px;font-size:11px;color:#8c8a82;min-height:16px}
+.spin{width:18px;height:18px;margin:22px auto 0;border-radius:50%;
+border:2px solid rgba(23,24,26,.14);border-top-color:#2440d2;
+animation:go .8s linear infinite}
+@keyframes go{to{transform:rotate(360deg)}}
+.fail{display:none;text-align:left;background:#fffdf7;border:1px solid rgba(23,24,26,.13);
+border-radius:12px;padding:18px 20px;margin-top:22px}
+.fail b{display:block;font-size:14px;margin-bottom:8px;color:#17181a}
+.fail p{margin:0 0 8px;font-size:12.5px;line-height:1.85;color:#5a5852}
+.fail pre{display:none;margin:10px 0 0;font-family:Consolas,monospace;font-size:11px;
+line-height:1.7;color:#7a2f2f;background:rgba(180,40,40,.06);border-radius:6px;
+padding:8px 10px;max-height:160px;overflow:auto;white-space:pre-wrap;text-align:left}
+.fail code{font-family:Consolas,monospace;font-size:11.5px;background:rgba(23,24,26,.06);
+padding:1px 5px;border-radius:4px;word-break:break-all}
+.acts{margin-top:14px}
+.fail button{height:32px;padding:0 16px;border:1px solid #17181a;
+border-radius:8px;background:#17181a;color:#fffdf7;font-size:12.5px;cursor:pointer}
+</style></head><body>
+<div class="stage pywebview-drag-region"><div class="box">
+  <div class="brand">FERRY</div>
+  <div class="sub" id="sub">正在启动本地服务</div>
+  <div class="tip" id="tip">通常 2–3 秒</div>
+  <div class="spin" id="spin"></div>
+  <div class="fail" id="fail">
+    <b id="failTitle">本地服务没有启动</b>
+    <p id="failText">启动过程中出错。</p>
+    <pre id="failDetail"></pre>
+    <p style="margin-top:12px">完整日志：<code>__LOG__</code></p>
+    <div class="acts"><button id="retry" type="button">重试</button></div>
+  </div>
+</div></div>
+<script>
+// 跳转由页面自己发起，不经过宿主线程的同步调用（同步编组是历史卡死根因）。
+// 服务起不来时，宿主会在同一端口回 503 + JSON，页面据此显示真实原因，
+// 而不是无限转圈。
+var base = 'http://127.0.0.1:__PORT__/';
+var tries = 0;
+var failed = false;
+function $(id) { return document.getElementById(id); }
+function setTip(t) { $('tip').textContent = t; }
+function showFail(title, text, detail) {
+  if (failed) return;
+  failed = true;
+  $('spin').style.display = 'none';
+  $('tip').style.display = 'none';
+  $('sub').textContent = '启动失败';
+  $('failTitle').textContent = title || '本地服务没有启动';
+  $('failText').textContent = text || '启动过程中出错，请查看日志。';
+  if (detail) { $('failDetail').style.display = 'block'; $('failDetail').textContent = detail; }
+  $('fail').style.display = 'block';
+}
+$('retry').onclick = function () {
+  failed = false; tries = 0;
+  $('fail').style.display = 'none';
+  $('spin').style.display = 'block';
+  $('tip').style.display = 'block';
+  $('sub').textContent = '正在启动本地服务';
+  setTip('正在重试…');
+  boot();
+};
+function boot() {
+  tries += 1;
+  if (tries > 100) {
+    showFail('本地服务启动超时',
+      '等待超过 100 秒仍无响应。请点重试；若反复失败，请查看下方日志后重启软件。', '');
+    return;
+  }
+  if (!failed && tries >= 5) setTip('正在等待服务就绪 · ' + Math.round(tries / 2) + 's');
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, 1200);
+  fetch(base + 'api/system/ping', { cache: 'no-store', signal: ctrl.signal })
+    .then(function (r) {
+      clearTimeout(timer);
+      if (r.ok) { location.replace(base); return; }
+      if (r.status === 503) {
+        return r.json().then(function (d) {
+          showFail(d.title, d.message, d.detail);
+        }).catch(function () { setTimeout(boot, 800); });
+      }
+      setTimeout(boot, 400);
+    })
+    .catch(function () { clearTimeout(timer); setTimeout(boot, 400); });
+}
+boot();
+</script>
+</body></html>"""
+
+
+def free_port(preferred: int = PREFERRED_PORT) -> int:
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("127.0.0.1", port))
+                return sock.getsockname()[1]
+            except OSError:
+                continue
+    raise RuntimeError("找不到可用端口")
+
+
+def wait_ready(url: str, timeout: float = 30.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}api/system/overview", timeout=1) as response:
+                if response.status == 200:
+                    return True
+        except (urllib.error.URLError, OSError):
+            time.sleep(0.15)
+    return False
+
+
+class WindowApi:
+    """自绘标题栏需要的窗口能力，供前端通过 window.pywebview.api 调用。"""
+
+    def __init__(self) -> None:
+        self._window = None
+        self._maximized = False
+
+    def _hwnd(self) -> int:
+        """枚举本进程的可见顶层窗口。
+
+        不再用 FindWindowW 按标题查：机器上可能残留同标题的僵尸窗口
+        （上次异常退出留下的），按标题会拿到别人的窗口，后续样式/钩子全打偏。
+        """
+        if os.name != "nt":
+            return 0
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            found: list[int] = []
+            me = os.getpid()
+
+            def on_window(hwnd, _lparam):
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value != me:
+                    return True
+                # 顶层窗口才要：父窗口为空且足够大
+                if user32.GetParent(hwnd):
+                    return True
+                rect = wintypes.RECT()
+                if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    return True
+                if rect.right - rect.left > 300:
+                    found.append(hwnd)
+                return True
+
+            callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(on_window)
+            user32.EnumWindows(callback, 0)
+            return found[0] if found else 0
+        except Exception:
+            return 0
+
+    def debug_log(self, message: str) -> bool:
+        """前端 JS 异常回传通道。"""
+        _bootlog(f"js: {message}")
+        return True
+
+    def minimize(self) -> bool:
+        _bootlog("api: minimize")
+        try:
+            self._window.minimize()
+            return True
+        except Exception as exc:
+            _bootlog(f"api: minimize failed {exc!r}")
+            return False
+
+    def toggle_maximize(self) -> bool:
+        _bootlog("api: toggle_maximize")
+        handle = self._hwnd()
+        zoomed = False
+        if handle:
+            import ctypes
+
+            zoomed = bool(ctypes.windll.user32.IsZoomed(handle))
+        if zoomed:
+            self._window.restore()
+        else:
+            self._window.maximize()
+        return not zoomed
+
+    def drag_window(self) -> bool:
+        """Win32 原生拖拽：把后续的移动循环整个交给系统，UI 线程零负担。
+
+        关键：必须在 UI 线程上执行 ReleaseCapture + SendMessage——js_api 跑在
+        pywebview 的工作线程，跨线程直接 SendMessage 释放不了 WebView2 的鼠标
+        捕获，模态循环会静默失效。这里用 Form.Invoke 把动作编组回 UI 线程。
+        """
+        if os.name != "nt":
+            return False
+        handle = self._hwnd()
+        if not handle:
+            return False
+
+        def _log(message: str) -> None:
+            try:
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                with open(DATA_DIR / "boot.log", "a", encoding="utf-8") as fp:
+                    fp.write(f"drag: {message}\n")
+            except Exception:
+                pass
+
+        def _drag_on_ui() -> None:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            user32.ReleaseCapture()
+            user32.SendMessageW(handle, 0x00A1, 2, 0)  # WM_NCLBUTTONDOWN, HTCAPTION
+
+        try:
+            form = getattr(self._window, "native", None)
+            if form is not None:
+                from System import Action
+
+                form.Invoke(Action(_drag_on_ui))
+                _log(f"invoke ok, hwnd={handle}")
+                return True
+        except Exception as exc:
+            _log(f"invoke failed: {exc!r}")
+        # 兜底：跨线程投递（模态循环在 UI 线程的消息泵里跑）
+        try:
+            import ctypes
+
+            ctypes.windll.user32.PostMessageW(handle, 0x00A1, 2, 0)
+            _log(f"posted, hwnd={handle}")
+            return True
+        except Exception as exc:
+            _log(f"post failed: {exc!r}")
+            return False
+
+    def close(self) -> bool:
+        _bootlog("api: close")
+        self._window.destroy()
+        return True
+
+    def pick_folder(self, initial: str = "") -> dict:
+        """原生目录对话框（WebView2 弹出，不依赖 tkinter）。"""
+        import webview
+
+        try:
+            chosen = self._window.create_file_dialog(
+                webview.FileDialog.FOLDER,
+                folder=initial or None,
+                allow_multiple=False,
+            )
+        except Exception:
+            return {"path": None}
+        if chosen:
+            return {"path": list(chosen)[0]}
+        return {"path": None}
+
+    def pick_file(self, initial: str = "", patterns: str = "*.json") -> dict:
+        """原生文件对话框（用于导入更新源清单）。"""
+        import webview
+
+        folder = str(Path(initial).parent) if initial and Path(initial).exists() else None
+        try:
+            chosen = self._window.create_file_dialog(
+                webview.FileDialog.OPEN,
+                directory=folder or None,
+                allow_multiple=False,
+                file_types=tuple(p.strip() for p in patterns.split(";") if p.strip()) or ("*.json",),
+            )
+        except Exception:
+            return {"path": None}
+        if chosen:
+            return {"path": list(chosen)[0]}
+        return {"path": None}
+
+
+# WndProc 回调必须常驻，否则被 GC 后窗口过程指针悬空直接崩溃
+_WNDPROC_KEEPALIVE: list = []
+
+
+_NC_FRAME_STATE: dict = {}
+
+
+def _remove_nc_frame(handle: int) -> None:
+    """WM_NCCALCSIZE 返回 0：非客户区归零——系统边框不再绘制，WS_THICKFRAME 的
+    缩放热区保留。Electron/Chromium 无边框窗口的同款方案。
+
+    注意：pywebview 在窗口显示后还会重设窗口过程，把我们挂的钩子冲掉，于是
+    7px 系统边框和一条透明标题带会重新出现。这里把状态存进 _NC_FRAME_STATE，
+    交给 _guard_nc_frame 定期检查并重新挂载。
+    """
+    if os.name != "nt" or not handle:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        WNDPROC = ctypes.WINFUNCTYPE(
+            ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+        )
+
+        state = _NC_FRAME_STATE.setdefault(handle, {"prev": 0, "proc": None})
+
+        # 64 位：不显式声明会把指针参数截断成 32 位，原窗口过程收到垃圾
+        user32.CallWindowProcW.argtypes = [
+            ctypes.c_void_p, wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t,
+        ]
+        user32.CallWindowProcW.restype = ctypes.c_ssize_t
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        def maximized_work_area(hwnd):
+            """最大化时贴住工作区：不留边框时系统会把窗口撑到屏幕外 7px。"""
+            monitor = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+            if not monitor:
+                return None
+            info = MONITORINFO()
+            info.cbSize = ctypes.sizeof(MONITORINFO)
+            if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                return None
+            return info.rcWork
+
+        def wndproc(hwnd, msg, wparam, lparam):
+            try:
+                if msg == 0x0083:  # WM_NCCALCSIZE：TRUE / FALSE 两条路径都要吃掉
+                    # wParam=TRUE 时 lParam 是 NCCALCSIZE_PARAMS（首字段就是 RECT）
+                    if wparam and user32.IsZoomed(hwnd):
+                        area = maximized_work_area(hwnd)
+                        if area is not None:
+                            ctypes.cast(lparam, ctypes.POINTER(wintypes.RECT))[0] = area
+                    # 两种情况都返回 0 且不改矩形，系统就把客户区当成整个窗口
+                    return 0
+                return user32.CallWindowProcW(state["prev"], hwnd, msg, wparam, lparam)
+            except Exception:
+                return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        gwlp = -4  # GWLP_WNDPROC
+        # 64 位指针必须显式声明为 c_ssize_t，否则默认按 32 位 int 转换直接溢出
+        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+
+        proc = WNDPROC(wndproc)
+        state["proc"] = proc
+        state["prev"] = user32.GetWindowLongPtrW(handle, gwlp)
+        _WNDPROC_KEEPALIVE.append(proc)
+        user32.SetWindowLongPtrW(handle, gwlp, ctypes.cast(proc, ctypes.c_void_p).value or 0)
+        _bootlog("nc frame removed (WM_NCCALCSIZE hook)")
+    except Exception as exc:
+        _bootlog(f"nc frame failed: {exc!r}")
+
+
+def _guard_nc_frame(handle: int, seconds: float = 0.0) -> None:
+    """守护非客户区钩子：被冲掉就重挂，客户区一旦缩水就强制重算。
+
+    seconds=0 表示常驻（窗口销毁时自动退出）。
+    """
+    if os.name != "nt" or not handle:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        deadline = time.time() + seconds if seconds > 0 else float("inf")
+        reapplied = 0
+        fixed = 0
+        thin = 0
+        while time.time() < deadline:
+            state = _NC_FRAME_STATE.get(handle)
+            if not state or not state.get("proc"):
+                break
+            if not user32.IsWindow(handle):
+                break
+            ours = ctypes.cast(state["proc"], ctypes.c_void_p).value or 0
+            current = user32.GetWindowLongPtrW(handle, -4)
+            if current != ours:
+                # 窗口过程被换掉了：把当前过程记成 prev，再把我们的挂回去
+                state["prev"] = current
+                user32.SetWindowLongPtrW(handle, -4, ours)
+                user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)  # FRAMECHANGED
+                reapplied += 1
+                _bootlog(f"nc frame hook re-installed #{reapplied}")
+            else:
+                # 顺手守住缩放热区：pywebview 也会把 WS_THICKFRAME 冲掉
+                style = user32.GetWindowLongW(handle, -16)
+                if not style & 0x00040000:
+                    user32.SetWindowLongW(handle, -16, style | 0x00040000)
+                    user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)
+                    thin += 1
+                    if thin <= 3:
+                        _bootlog(f"thickframe kept alive #{thin}")
+            if not user32.IsZoomed(handle):
+                # 最大化时窗口比客户区大一圈是正常的，只有非最大化才检查
+                wr = wintypes.RECT()
+                cr = wintypes.RECT()
+                user32.GetWindowRect(handle, ctypes.byref(wr))
+                user32.GetClientRect(handle, ctypes.byref(cr))
+                if (wr.right - wr.left) != cr.right or (wr.bottom - wr.top) != cr.bottom:
+                    user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)
+                    fixed += 1
+                    if fixed <= 5:
+                        _bootlog(
+                            "nc frame recalc: window=%dx%d client=%dx%d"
+                            % (wr.right - wr.left, wr.bottom - wr.top, cr.right, cr.bottom)
+                        )
+            time.sleep(1.5)
+    except Exception as exc:
+        _bootlog(f"nc frame guard failed: {exc!r}")
+
+
+def _bootlog(message: str) -> None:
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(DATA_DIR / "boot.log", "a", encoding="utf-8") as fp:
+            fp.write(f"{time.strftime('%H:%M:%S')} {message}\n")
+    except Exception:
+        pass
+
+
+def _native_alert(title: str, text: str) -> None:
+    """原生提示框（不依赖 tkinter —— 打包环境里根本没有它）。"""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        # MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST
+        ctypes.windll.user32.MessageBoxW(0, text, title, 0x10 | 0x10000 | 0x40000)
+    except Exception:
+        pass
+
+
+def _friendly_error(detail: str) -> str:
+    """把异常栈翻成一句人能看懂的话。"""
+    low = detail.lower()
+    if "bindings._rust" in low or "_rust.pyd" in low or ("cryptography" in low and "no module named" in low):
+        return (
+            "解密组件（cryptography）不完整 —— 通常是被安全软件隔离，或更新时文件被占用。"
+            "重新运行安装包即可修复；若反复出现，请把安装目录加入安全软件白名单。"
+        )
+    if "modulenotfounderror" in low or "no module named" in low:
+        return "缺少运行组件。安装包可能不完整，或被安全软件拦截了部分文件。请重新运行安装包修复。"
+    if "permissionerror" in low or "access is denied" in low:
+        return "文件被占用或没有写入权限。请先完全退出 Ferry（含托盘），再重试。"
+    if "address already in use" in low or "winerror 10048" in low:
+        return "端口被其他程序占用。请关闭占用该端口的程序后重试。"
+    if "database is locked" in low:
+        return "数据库被上一个进程占用。请稍等几秒后重试。"
+    if "out of memory" in low or "memoryerror" in low:
+        return "内存不足。请关闭其他程序后重试。"
+    return "启动过程中出现异常，详情见下方日志。"
+
+
+def _write_startup_error(detail: str) -> None:
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(DATA_DIR / "startup_error.log", "w", encoding="utf-8") as fp:
+            fp.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n{detail}")
+    except Exception:
+        pass
+
+
+def _serve_startup_error(port: int, title: str, message: str, detail: str = "") -> None:
+    """服务起不来时，在同一端口起一个极小的 HTTP 服务，把失败原因回给加载页。
+
+    加载页本来就在轮询 /api/system/ping，这里返回 503 + JSON，页面就能把
+    真实错误显示在窗口里，而不是无限转圈。
+    """
+    import json as _json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    payload = _json.dumps(
+        {"title": title, "message": message, "detail": (detail or "")[-2000:]},
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, body: bytes, ctype: str) -> None:
+            self.send_response(503)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except Exception:
+                pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path.startswith("/api/system/ping"):
+                self._send(payload, "application/json; charset=utf-8")
+            else:
+                self._send(
+                    "<meta charset='utf-8'><h2>Ferry 启动失败</h2>".encode("utf-8"),
+                    "text/html; charset=utf-8",
+                )
+
+        def log_message(self, *args) -> None:  # 静音
+            return
+
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        threading.Thread(
+            target=httpd.serve_forever, name="startup-error", daemon=True
+        ).start()
+        _bootlog(f"startup error page on {port}: {title}")
+    except Exception as exc:  # 端口也占不上时，退回原生提示框
+        _bootlog(f"startup error page failed: {exc!r}")
+        _native_alert(f"{APP_NAME} 启动失败", f"{title}\n\n{message}\n\n日志：{DATA_DIR / 'boot.log'}")
+
+
+def _ensure_thickframe(handle: int, timeout: float = 20.0) -> None:
+    """无边框窗口默认丢失缩放边缘，把 WS_THICKFRAME 挂回去并守护。
+
+    pywebview 展示窗口后仍可能重设样式把该位冲掉（实测），所以在
+    页面切换完成后的窗口期内持续确认；若被冲掉就再补。
+    """
+    if os.name != "nt" or not handle:
+        return
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        deadline = time.time() + timeout
+        applied = 0
+        while time.time() < deadline:
+            if not user32.IsWindow(handle):
+                break
+            style = user32.GetWindowLongW(handle, -16)
+            if not style & 0x00040000:  # WS_THICKFRAME
+                user32.SetWindowLongW(handle, -16, style | 0x00040000)
+                user32.SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0027)
+                applied += 1
+                _bootlog(f"thickframe re-applied #{applied}")
+            time.sleep(1.0)
+    except Exception as exc:
+        _bootlog(f"thickframe error: {exc!r}")
+
+
+def _after_start(window) -> None:
+    _bootlog("gui started")
+
+
+_MUTEX_KEEPALIVE: list = []
+
+
+def _other_instance_window() -> tuple[int, int]:
+    """找另一个 Ferry 实例的窗口及其进程号（排除自己）。"""
+    if os.name != "nt":
+        return 0, 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        me = os.getpid()
+        found: list[tuple[int, int]] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def on_window(hwnd, _lparam):
+            title = ctypes.create_unicode_buffer(64)
+            user32.GetWindowTextW(hwnd, title, 64)
+            if title.value != APP_NAME:
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value and pid.value != me:
+                found.append((hwnd, pid.value))
+            return True
+
+        user32.EnumWindows(on_window, 0)
+        return found[0] if found else (0, 0)
+    except Exception:
+        return 0, 0
+
+
+def _window_responsive(handle: int, wait_ms: int = 600) -> bool:
+    """窗口消息队列是否有响应：能回 WM_NULL 就算活着。"""
+    if os.name != "nt" or not handle:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        result = ctypes.c_size_t()
+        # SMTO_ABORTIFHUNG=0x0002
+        ok = user32.SendMessageTimeoutW(
+            handle, 0x0000, 0, 0, 0x0002, wait_ms, ctypes.byref(result)
+        )
+        return bool(ok)
+    except Exception:
+        return False
+
+
+def _activate_existing() -> bool:
+    """单实例保护：已有实例在跑时，唤起它并让当前进程退出。
+
+    背景：短时间内重复启动会产生多个实例争抢同一 WebView2 用户数据目录和
+    SQLite 数据库，轻则第二个实例静默退出，重则整窗卡死（Windows 报「没有响应」）。
+    实测：连开三次，会有一个窗口 IsHungAppWindow=1。
+
+    所以这里多做一件事：等 8 秒仍无响应的既有实例判定为卡死，直接结束它，
+    让当前进程接管——否则用户会遇到「双击打不开、又杀不掉」的死局。
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        ERROR_ALREADY_EXISTS = 183
+        mutex = kernel32.CreateMutexW(None, False, f"{APP_NAME}_单实例互斥")
+        _MUTEX_KEEPALIVE.append(mutex)  # 句柄必须常驻，否则互斥体被释放
+        if kernel32.GetLastError() != ERROR_ALREADY_EXISTS:
+            return False
+
+        handle, other_pid = _other_instance_window()
+        if not handle:
+            _bootlog("second launch: no window found, taking over")
+            return False
+
+        # 给正在启动的实例一点时间（首次启动要装钩子、载入页面）
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            if _window_responsive(handle, 500):
+                try:
+                    user32 = ctypes.windll.user32
+                    user32.ShowWindow(handle, 9)  # SW_RESTORE
+                    user32.SetForegroundWindow(handle)
+                except Exception:
+                    pass
+                _bootlog(f"second launch: focus existing window pid={other_pid}")
+                return True
+            time.sleep(0.5)
+
+        # 8 秒都不回消息 → 卡死了，杀掉让新实例接管
+        _bootlog(f"second launch: pid={other_pid} unresponsive 8s, taking over")
+        try:
+            import subprocess as _sp
+
+            _sp.run(
+                ["taskkill", "/PID", str(other_pid), "/F"],
+                capture_output=True,
+                creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception as exc:
+            _bootlog(f"kill hung instance failed: {exc!r}")
+        time.sleep(1.5)  # 等 WebView2 与数据库句柄释放
+        return False
+    except Exception as exc:
+        _bootlog(f"single-instance check failed: {exc!r}")
+        return False
+
+
+def main() -> None:
+    if _activate_existing():
+        return
+
+    import webview
+
+    # WebView2 浏览器缓存默认写 C 盘，重定向到数据目录
+    cache = DATA_DIR / "webview缓存"
+    cache.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("WEBVIEW2_USER_DATA_FOLDER", str(cache))
+
+    # 端口先定下来，直接写进加载页：页面自己轮询服务并跳转，
+    # 启动路径上不再有任何 Control.Invoke 式的同步调用（那是卡死的根）。
+    port = free_port()
+    _bootlog(f"port reserved: {port}")
+
+    api = WindowApi()
+    api._window = webview.create_window(
+        APP_NAME,
+        html=LOADING_HTML.replace("__PORT__", str(port)).replace(
+            "__LOG__", str(DATA_DIR / "boot.log").replace("\\", "/")
+        ),
+        width=1320,
+        height=860,
+        min_size=(980, 660),
+        background_color="#efece4",
+        text_select=True,
+        frameless=True,
+        easy_drag=False,
+        js_api=api,
+    )
+
+    holder: dict[str, object] = {}
+
+    def run_server() -> None:
+        started = time.time()
+        # 服务线程里任何异常都必须落到 boot.log 并回给界面，否则线程静默死掉，
+        # 用户只会看到「加载页无限转圈」——这正是之前最难定位的那类故障。
+        for attempt in (1, 2):
+            try:
+                if os.environ.get("FERRY_FORCE_STARTUP_FAIL") == "1":
+                    # 自检开关：人为触发启动失败，用来验证「错误可见」这条链路
+                    raise RuntimeError("启动失败自检（FERRY_FORCE_STARTUP_FAIL=1）")
+                from app.main import create_app  # 重导入留在服务线程，不挡窗口
+
+                _bootlog(f"app imported in {time.time() - started:.1f}s")
+                _bootlog(f"uvicorn starting on 127.0.0.1:{port}")
+                server = uvicorn.Server(
+                    uvicorn.Config(
+                        create_app(),
+                        host="127.0.0.1",
+                        port=port,
+                        log_level="warning",
+                        access_log=False,
+                        log_config={
+                            "version": 1,
+                            "disable_existing_loggers": False,
+                            "formatters": {
+                                "default": {
+                                    "()": "uvicorn.logging.DefaultFormatter",
+                                    "fmt": "%(message)s",
+                                    "use_colors": False,
+                                },
+                            },
+                            "handlers": {
+                                "null": {
+                                    "class": "logging.StreamHandler",
+                                    "stream": "ext://sys.stdout",
+                                },
+                            },
+                            "loggers": {
+                                "uvicorn": {"handlers": ["null"], "level": "WARNING"},
+                                "uvicorn.error": {"level": "WARNING"},
+                            },
+                        },
+                    )
+                )
+                holder["server"] = server
+                server.run()
+                return
+            except BaseException as exc:  # noqa: BLE001 - 线程顶层必须兜住
+                detail = traceback.format_exc()
+                _bootlog(f"server attempt {attempt} failed: {type(exc).__name__}: {exc}")
+                _bootlog(detail)
+                if attempt == 1:
+                    # 冷启动时杀软扫描/磁盘瞬时占用很常见，等一会儿再来一次
+                    time.sleep(1.5)
+                    continue
+                holder["error"] = detail
+                _write_startup_error(detail)
+                _serve_startup_error(
+                    port,
+                    "本地服务没有启动",
+                    _friendly_error(detail),
+                    detail,
+                )
+
+    worker = threading.Thread(target=run_server, name="uvicorn", daemon=True)
+    worker.start()
+
+    def polish_window() -> None:
+        """只做窗口装饰（缩放热区 + 无边框），不碰页面导航。
+
+        页面跳转由加载页自己的 JS 完成，所以这里即使某次调用变慢，
+        也只是装饰晚一点生效，绝不会把整个窗口拖成「无响应」。
+        """
+        started = time.time()
+        deadline = time.time() + 60
+        while time.time() < deadline and not holder.get("server") and not holder.get("error"):
+            time.sleep(0.05)
+        if holder.get("error"):
+            # 失败原因已经由 run_server 回给加载页，这里只记录
+            _bootlog("startup: server failed, error shown in loading page")
+            return
+        if not holder.get("server"):
+            _bootlog("startup: uvicorn server not created in 60s")
+            _serve_startup_error(
+                port,
+                "本地服务启动超时",
+                "等待 60 秒仍未完成启动。常见原因是安全软件正在扫描程序文件，"
+                "或磁盘繁忙。请点重试；若反复出现，请把安装目录加入安全软件白名单。",
+                f"boot.log 里最后一条记录与当前时间相差过大，请查看 {DATA_DIR / 'boot.log'}",
+            )
+            _native_alert(
+                f"{APP_NAME} 启动超时",
+                "本地服务 60 秒内没有启动。\n\n"
+                "常见原因：安全软件扫描程序文件、磁盘繁忙。\n"
+                f"日志：{DATA_DIR / 'boot.log'}",
+            )
+            return
+        base = f"http://127.0.0.1:{port}/"
+        if not wait_ready(base, timeout=20):
+            _bootlog(f"startup: server not ready in {time.time() - started:.1f}s")
+            return
+        _bootlog(f"server ready in {time.time() - started:.1f}s (page switches itself)")
+
+        if os.environ.get("FERRY_NO_HOOKS") == "1":
+            _bootlog("hooks skipped by FERRY_NO_HOOKS")
+            return
+        handle = api._hwnd()
+        _bootlog(f"polish: hwnd={handle}, applying window hooks")
+        _ensure_thickframe(handle, 1.5)
+        _remove_nc_frame(handle)
+        threading.Thread(
+            target=_guard_nc_frame, args=(handle,), name="nc-frame-guard", daemon=True
+        ).start()
+
+    threading.Thread(target=polish_window, name="window-polish", daemon=True).start()
+
+    try:
+        webview.start(_after_start, api._window)
+    finally:
+        server = holder.get("server")
+        if server:
+            server.should_exit = True
+        if FROZEN:
+            time.sleep(0.3)
+
+
+if __name__ == "__main__":
+    main()

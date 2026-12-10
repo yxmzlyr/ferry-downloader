@@ -1,0 +1,206 @@
+"""任务与设置的仓储层，隔离 SQL 细节。"""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import Any
+
+from ..config import DEFAULT_SETTINGS
+from .db import Database
+
+TASK_FIELDS = (
+    "id", "url", "mirrors", "filename", "directory", "total", "downloaded", "status",
+    "connections", "headers", "checksum_type", "checksum", "etag", "last_modified",
+    "content_type", "ranges", "kind", "meta", "error", "created_at", "updated_at", "finished_at",
+)
+JSON_FIELDS = ("mirrors", "headers", "meta")
+
+
+def _decode(row: dict[str, Any]) -> dict[str, Any]:
+    for field in JSON_FIELDS:
+        raw = row.get(field)
+        try:
+            row[field] = json.loads(raw) if raw else ([] if field == "mirrors" else {})
+        except json.JSONDecodeError:
+            row[field] = [] if field == "mirrors" else {}
+    return row
+
+
+class TaskRepo:
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def list(self) -> list[dict[str, Any]]:
+        rows = self._db.query("SELECT * FROM tasks ORDER BY created_at DESC")
+        return [_decode(row) for row in rows]
+
+    def get(self, task_id: str) -> dict[str, Any] | None:
+        row = self._db.query_one("SELECT * FROM tasks WHERE id = ?", (task_id,))
+        return _decode(row) if row else None
+
+    def create(self, data: dict[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        record = {
+            "id": uuid.uuid4().hex[:12],
+            "mirrors": json.dumps(data.get("mirrors") or [], ensure_ascii=False),
+            "headers": json.dumps(data.get("headers") or {}, ensure_ascii=False),
+            "total": int(data.get("total") or 0),
+            "downloaded": 0,
+            "status": data.get("status", "queued"),
+            "connections": int(data.get("connections") or 8),
+            "checksum_type": data.get("checksum_type"),
+            "checksum": data.get("checksum"),
+            "etag": data.get("etag"),
+            "last_modified": data.get("last_modified"),
+            "content_type": data.get("content_type"),
+            "ranges": 1 if data.get("ranges", True) else 0,
+            "kind": data.get("kind", "http"),
+            "meta": json.dumps(data.get("meta") or {}, ensure_ascii=False),
+            "error": None,
+            "created_at": now,
+            "updated_at": now,
+            "finished_at": None,
+            "url": data["url"],
+            "filename": data["filename"],
+            "directory": data["directory"],
+        }
+        columns = ", ".join(record.keys())
+        marks = ", ".join("?" for _ in record)
+        self._db.execute(f"INSERT INTO tasks ({columns}) VALUES ({marks})", record.values())
+        return self.get(record["id"])  # type: ignore[return-value]
+
+    def update(self, task_id: str, **fields: Any) -> None:
+        allowed = {
+            "status", "downloaded", "total", "error", "filename", "connections",
+            "finished_at", "etag", "last_modified", "content_type", "directory", "ranges",
+            "kind", "meta",
+        }
+        patch = {}
+        for key, value in fields.items():
+            if key not in allowed:
+                continue
+            patch[key] = json.dumps(value, ensure_ascii=False) if key in JSON_FIELDS else value
+        if not patch:
+            return
+        patch["updated_at"] = time.time()
+        assignments = ", ".join(f"{key} = ?" for key in patch)
+        self._db.execute(
+            f"UPDATE tasks SET {assignments} WHERE id = ?", (*patch.values(), task_id)
+        )
+
+    def delete(self, task_id: str) -> None:
+        self._db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+
+    def reset_stale(self) -> None:
+        """应用重启后，上次处于运行态的任务统一回到暂停态，等待用户继续。"""
+        self._db.execute(
+            "UPDATE tasks SET status = 'paused' WHERE status IN "
+            "('downloading', 'merging', 'probing', 'queued')"
+        )
+
+
+class SubscriptionRepo:
+    """RSS 订阅。`seen` 里保存最近推送过的条目 id，用来去重。"""
+
+    FIELDS = ("name", "url", "directory", "keywords", "interval_min", "enabled", "last_check", "seen")
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    @staticmethod
+    def _decode(row: dict[str, Any]) -> dict[str, Any]:
+        try:
+            row["seen"] = json.loads(row.get("seen") or "[]")
+        except json.JSONDecodeError:
+            row["seen"] = []
+        row["enabled"] = bool(row.get("enabled"))
+        return row
+
+    def list(self) -> list[dict[str, Any]]:
+        rows = self._db.query("SELECT * FROM subscriptions ORDER BY created_at DESC")
+        return [self._decode(row) for row in rows]
+
+    def get(self, sub_id: str) -> dict[str, Any] | None:
+        row = self._db.query_one("SELECT * FROM subscriptions WHERE id = ?", (sub_id,))
+        return self._decode(row) if row else None
+
+    def create(self, data: dict[str, Any]) -> dict[str, Any]:
+        row = {
+            "id": uuid.uuid4().hex[:10],
+            "name": data.get("name") or "未命名订阅",
+            "url": data["url"],
+            "directory": data["directory"],
+            "keywords": data.get("keywords") or "",
+            "interval_min": int(data.get("interval_min") or 30),
+            "enabled": 1 if data.get("enabled", True) else 0,
+            "last_check": None,
+            "seen": "[]",
+            "created_at": time.time(),
+        }
+        columns = ", ".join(row)
+        marks = ", ".join("?" for _ in row)
+        self._db.execute(f"INSERT INTO subscriptions ({columns}) VALUES ({marks})", row.values())
+        return self.get(row["id"])  # type: ignore[return-value]
+
+    def update(self, sub_id: str, **fields: Any) -> dict[str, Any] | None:
+        patch: dict[str, Any] = {}
+        for key, value in fields.items():
+            if key not in self.FIELDS or value is None:
+                continue
+            if key in ("enabled",):
+                value = 1 if value else 0
+            if key == "seen":
+                value = json.dumps(value, ensure_ascii=False)
+            patch[key] = value
+        if patch:
+            assignments = ", ".join(f"{key} = ?" for key in patch)
+            self._db.execute(
+                f"UPDATE subscriptions SET {assignments} WHERE id = ?", (*patch.values(), sub_id)
+            )
+        return self.get(sub_id)
+
+    def delete(self, sub_id: str) -> None:
+        self._db.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+
+
+class SettingsRepo:
+    def __init__(self, db: Database) -> None:
+        self._db = db
+        self._cache: dict[str, Any] = self._load()
+
+    def _load(self) -> dict[str, Any]:
+        values = dict(DEFAULT_SETTINGS)
+        for row in self._db.query("SELECT key, value FROM settings"):
+            key = row["key"]
+            if key not in values:
+                continue
+            try:
+                values[key] = json.loads(row["value"])
+            except json.JSONDecodeError:
+                continue
+        return values
+
+    def all(self) -> dict[str, Any]:
+        return dict(self._cache)
+
+    def get(self, key: str) -> Any:
+        return self._cache.get(key, DEFAULT_SETTINGS.get(key))
+
+    def patch(self, changes: dict[str, Any]) -> dict[str, Any]:
+        for key, value in changes.items():
+            if value is None or key not in DEFAULT_SETTINGS:
+                continue
+            if key in ("global_speed_limit", "task_speed_limit", "max_concurrent_tasks", "connections"):
+                value = max(0, int(value))
+            if key == "max_concurrent_tasks":
+                value = max(1, value)
+            if key == "connections":
+                value = min(32, max(1, value))
+            self._cache[key] = value
+            self._db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(value, ensure_ascii=False)),
+            )
+        return self.all()

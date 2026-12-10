@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Ferry UI 设计评审 · v2.2.10</title>
+<style>
+  :root {
+    --bg: #efece4;
+    --panel: #fffdf7;
+    --panel-2: #f7f4ec;
+    --line: rgba(23, 24, 26, 0.13);
+    --rule: rgba(23, 24, 26, 0.08);
+    --text: #17181c;
+    --text-2: #4e5054;
+    --text-3: #6b6960;
+    --text-4: #8c8a82;
+    --accent: #2440d2;
+    --ok: #2b6b4b;
+    --bad: #c2401b;
+    --warn: #9a6208;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background-image:
+      linear-gradient(rgba(23,24,26,.026) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(23,24,26,.026) 1px, transparent 1px);
+    background-size: 26px 26px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 56px 32px 96px; }
+
+  .kicker { font-family: var(--mono); font-size: 10px; letter-spacing: .2em;
+            text-transform: uppercase; color: var(--text-4); }
+  h1 { font-size: 34px; font-weight: 400; letter-spacing: -.02em; margin: 10px 0 6px; }
+  .lede { color: var(--text-2); max-width: 660px; margin: 0 0 4px; font-size: 13.5px; }
+  .meta { font-family: var(--mono); font-size: 10px; letter-spacing: .12em; color: var(--text-4);
+          margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+  section { margin-top: 52px; }
+  h2 { font-size: 20px; font-weight: 400; letter-spacing: -.01em; margin: 0 0 4px; }
+  h2 .num { font-family: var(--mono); font-size: 11px; color: var(--accent); margin-right: 10px;
+            letter-spacing: .1em; }
+  .sub { color: var(--text-3); font-size: 12.5px; margin: 0 0 20px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+          padding: 20px 22px; box-shadow: 0 1px 0 rgba(23,24,26,.04); }
+
+  /* 评分 */
+  .scores { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .score { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+           padding: 14px 14px 12px; }
+  .score .lbl { font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em;
+                text-transform: uppercase; color: var(--text-4); }
+  .score .val { font-size: 26px; line-height: 1.1; margin: 8px 0 2px; letter-spacing: -.02em; }
+  .score .val small { font-size: 12px; color: var(--text-4); }
+  .bar { height: 3px; background: var(--rule); margin-top: 10px; position: relative; }
+  .bar i { position: absolute; inset: 0 auto 0 0; background: var(--text); }
+  .score.poor .val { color: var(--bad); }
+  .score.poor .bar i { background: var(--bad); }
+  .score.mid .val { color: var(--warn); }
+  .score.mid .bar i { background: var(--warn); }
+
+  /* 表格 */
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em;
+       text-transform: uppercase; color: var(--text-4); font-weight: 400;
+       padding: 0 10px 8px 0; border-bottom: 1px solid var(--line); }
+  td { padding: 10px 10px 10px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+  td.mono { font-family: var(--mono); font-size: 11.5px; }
+  .swatch { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--line);
+            display: inline-block; vertical-align: middle; margin-right: 8px; }
+  .pill { display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .06em;
+          padding: 2px 7px; border-radius: 999px; border: 1px solid transparent; }
+  .pill.fail { color: var(--bad); background: rgba(194,64,27,.09); border-color: rgba(194,64,27,.2); }
+  .pill.pass { color: var(--ok); background: rgba(43,107,75,.1); border-color: rgba(43,107,75,.2); }
+  .pill.edge { color: var(--warn); background: rgba(154,98,8,.1); border-color: rgba(154,98,8,.22); }
+
+  /* 字号阶梯 */
+  .ladder { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .ladder h3 { font-size: 11px; font-family: var(--mono); letter-spacing: .14em; font-weight: 400;
+               text-transform: uppercase; color: var(--text-4); margin: 0 0 14px; }
+  .rung { display: flex; align-items: baseline; gap: 12px; padding: 5px 0;
+          border-bottom: 1px dotted var(--rule); }
+  .rung .size { font-family: var(--mono); font-size: 10px; color: var(--text-4); width: 42px; flex: none; }
+  .rung .spec { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .rung .role { font-size: 10.5px; color: var(--text-4); flex: none; }
+  .rung.dead { opacity: .55; }
+  .rung.dead .spec { text-decoration: line-through; text-decoration-color: rgba(194,64,27,.5); }
+
+  /* 组件对照 */
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .pane { border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+          background: var(--panel); }
+  .pane .tag { font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em;
+               text-transform: uppercase; padding: 8px 12px; border-bottom: 1px solid var(--rule);
+               color: var(--text-4); }
+  .pane .tag b { color: var(--text); font-weight: 400; }
+  .pane .demo { padding: 16px 14px; background: var(--panel-2); }
+
+  /* 组件：侧边栏项 */
+  .nav-old, .nav-new { display: flex; align-items: center; gap: 9px; border-radius: 8px;
+                       font-size: 13px; color: var(--text-2); }
+  .nav-old { height: 33px; padding: 0 8px; }
+  .nav-old .idx { font-family: var(--mono); font-size: 9px; color: var(--text-4); width: 16px; }
+  .nav-old .count { font-family: var(--mono); font-size: 10.5px; color: var(--text-4); }
+  .nav-new { height: 34px; padding: 0 10px; font-size: 13.5px; color: var(--text); }
+  .nav-new .idx { font-family: var(--mono); font-size: 10px; color: var(--text-4); width: 16px; }
+  .nav-new .count { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+  .nav-active-old { background: var(--text); color: var(--panel); }
+
+  /* 组件：报头信息行 */
+  .col-old { display: flex; gap: 18px; font-family: var(--mono); font-size: 9.5px;
+             letter-spacing: .18em; color: var(--text-4); }
+  .col-old b { font-weight: 400; color: var(--text-2); margin-left: 6px; }
+  .col-new { display: flex; gap: 20px; align-items: baseline; }
+  .col-new span { font-size: 11px; color: var(--text-3); }
+  .col-new b { font-family: var(--mono); font-size: 12.5px; font-weight: 400; color: var(--text);
+               margin-left: 6px; letter-spacing: .01em; }
+
+  /* 组件：空状态 */
+  .empty-old { text-align: center; padding: 44px 0 40px; position: relative; }
+  .empty-old .zero { position: absolute; right: 6px; top: -6px; font-size: 52px; color: rgba(23,24,26,.05);
+                     letter-spacing: .1em; }
+  .empty-old h4 { font-size: 13.5px; font-weight: 400; margin: 0 0 6px; }
+  .empty-old p { font-size: 11px; color: var(--text-4); margin: 0; }
+  .empty-new { text-align: center; padding: 30px 0 28px; }
+  .empty-new .glyph { width: 30px; height: 30px; margin: 0 auto 12px; border: 1.5px solid var(--line);
+                      border-radius: 8px; position: relative; }
+  .empty-new .glyph::before { content: ""; position: absolute; left: 7px; right: 7px; top: 13px;
+                              height: 1.5px; background: var(--text-3); }
+  .empty-new .glyph::after { content: ""; position: absolute; left: 13.5px; top: 9px; width: 1.5px;
+                             height: 9px; background: var(--text-3); }
+  .empty-new h4 { font-size: 14px; font-weight: 400; margin: 0 0 6px; }
+  .empty-new p { font-size: 11.5px; color: var(--text-3); margin: 0 0 14px; }
+  .chips { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+  .chip { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; color: var(--text-3);
+          border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; background: var(--panel); }
+
+  /* 清单 */
+  .issue { display: grid; grid-template-columns: 54px 1fr; gap: 14px; padding: 14px 0;
+           border-bottom: 1px solid var(--rule); }
+  .issue:first-child { border-top: 1px solid var(--rule); }
+  .sev { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; padding-top: 2px; }
+  .sev.p0 { color: var(--bad); }
+  .sev.p1 { color: var(--warn); }
+  .sev.p2 { color: var(--text-4); }
+  .issue h4 { font-size: 13.5px; font-weight: 400; margin: 0 0 4px; }
+  .issue p { margin: 0; font-size: 12px; color: var(--text-2); }
+  .issue .fix { margin-top: 6px; font-size: 11.5px; color: var(--ok); }
+  .issue .fix b { font-weight: 400; font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; }
+
+  .tokens { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+  .tok { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tok .k { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: .06em; }
+  .tok .v { font-family: var(--mono); font-size: 12px; margin-top: 4px; }
+  .tok .n { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+
+  code { font-family: var(--mono); font-size: 11.5px; background: rgba(23,24,26,.055);
+         padding: 1px 5px; border-radius: 4px; }
+  .landed { margin-top: 24px; padding: 16px 18px; background: rgba(43,107,75,.06);
+            border: 1px solid rgba(43,107,75,.22); border-radius: 12px; }
+  .landed p { margin: 8px 0 0; font-size: 12.5px; color: var(--text-2); }
+  .landed b { font-weight: 400; color: var(--text); }
+  .note { font-size: 11.5px; color: var(--text-3); margin-top: 10px; }
+  footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line);
+           font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--text-4);
+           display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <p class="kicker">Ferry · Design Review</p>
+  <h1>界面评审与优化方案</h1>
+  <p class="lede">整体视觉语言已经立住了：纸墨底色、等宽微标签、方格纹理，读起来像一本排版讲究的技术手册，而不是常见的下载工具。问题不在“好不好看”，而在<b>信息字号与对比度</b>——它让这套漂亮的系统在最关键的细节上失焦。</p>
+  <p class="meta">评审对象 v2.2.10 · 主界面 / 任务详情 / 偏好设置 · 2026-11-16</p>
+
+  <div class="landed">
+    <span class="pill pass">已落地 · v2.3.0</span>
+    <p>评审当日完成了 Step 1–5：<b>--text-3 提升至 AA</b>（5.41 / 4.66）、字号收敛为 7 档、控件高度统一为 28/32/36、圆角统一为 4/8/12/16、空状态改版并移除常驻能力带、设置分组标题可扫读、新增常驻「本机版本」行与修正版本状态文案、补上焦点陷阱与减少动效支持。</p>
+  </div>
+
+  <section>
+    <h2><span class="num">01</span>总体评分</h2>
+    <p class="sub">满分 10。视觉语言是强项，可读性与设计系统一致性是短板。</p>
+    <div class="scores">
+      <div class="score"><div class="lbl">Visual Voice</div><div class="val">8.5</div><div class="bar"><i style="width:85%"></i></div></div>
+      <div class="score"><div class="lbl">Hierarchy</div><div class="val">7.0</div><div class="bar"><i style="width:70%"></i></div></div>
+      <div class="score mid"><div class="lbl">Consistency</div><div class="val">5.5</div><div class="bar"><i style="width:55%"></i></div></div>
+      <div class="score poor"><div class="lbl">Legibility</div><div class="val">3.5</div><div class="bar"><i style="width:35%"></i></div></div>
+      <div class="score poor"><div class="lbl">A11y</div><div class="val">3.0</div><div class="bar"><i style="width:30%"></i></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">02</span>颜色与对比度</h2>
+    <p class="sub">问题集中在一个 token 上：<code>--text-3</code> 被当成“次要文字色”，但它的实际对比度只够做装饰。全项目引用 47 处，几乎全是 9–11px 的小字。</p>
+    <div class="card">
+      <table>
+        <thead><tr><th style="width:34%">Token</th><th style="width:16%">panel 上</th><th style="width:16%">背景上</th><th>判定</th></tr></thead>
+        <tbody>
+          <tr><td><span class="swatch" style="background:#17181c"></span><code>--text</code> #17181c</td><td class="mono">17.44:1</td><td class="mono">—</td><td><span class="pill pass">AA 通过</span></td></tr>
+          <tr><td><span class="swatch" style="background:#4e5054"></span><code>--text-2</code> #4e5054</td><td class="mono">7.94:1</td><td class="mono">—</td><td><span class="pill pass">AA 通过</span></td></tr>
+          <tr><td><span class="swatch" style="background:#8c8a82"></span><code>--text-3</code> #8c8a82 <b>（现状）</b></td><td class="mono">3.40:1</td><td class="mono">2.93:1</td><td><span class="pill fail">不达标</span></td></tr>
+          <tr><td><span class="swatch" style="background:#6b6960"></span><code>--text-3</code> #6b6960 <b>（提议）</b></td><td class="mono">5.41:1</td><td class="mono">4.66:1</td><td><span class="pill pass">AA 通过</span></td></tr>
+          <tr><td><span class="swatch" style="background:#2440d2"></span><code>--accent</code> #2440d2</td><td class="mono">7.54:1</td><td class="mono">—</td><td><span class="pill pass">AA 通过</span></td></tr>
+          <tr><td><span class="swatch" style="background:#2b6b4b"></span><code>--ok</code> #2b6b4b</td><td class="mono">6.24:1</td><td class="mono">—</td><td><span class="pill pass">AA 通过</span></td></tr>
+          <tr><td><span class="swatch" style="background:#c2401b"></span><code>--bad</code> #c2401b</td><td class="mono">5.11:1</td><td class="mono">—</td><td><span class="pill pass">AA 通过</span></td></tr>
+        </tbody>
+      </table>
+      <p class="note">建议把现有 <code>#8c8a82</code> 保留为新的 <code>--text-4</code>，只用于纯装饰（序号水印、分隔符、噪点），任何承载信息的文字一律升到 <code>--text-3</code> 新值。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">03</span>字号阶梯：18 档 → 7 档</h2>
+    <p class="sub">当前代码里出现了 18 个不同字号，其中 8.5 / 9 / 9.5 / 10 / 10.5 / 11 这六档挤在 2.5px 区间内——它们既区分不出层级，又都在可读性红线以下。</p>
+    <div class="ladder">
+      <div>
+        <h3>现状 · 18 档</h3>
+        <div class="rung dead"><span class="size">8.5px</span><span class="spec" style="font-size:8.5px">SEGMENTED TRANSFER</span><span class="role">微标签</span></div>
+        <div class="rung dead"><span class="size">9px</span><span class="spec" style="font-size:9px">FERRY / LOCAL ONLY · 127.0.0.1</span><span class="role">页脚</span></div>
+        <div class="rung dead"><span class="size">9.5px</span><span class="spec" style="font-size:9.5px">任务 6 · 进行中 0 · 速率 —</span><span class="role">信息行</span></div>
+        <div class="rung dead"><span class="size">10px</span><span class="spec" style="font-size:10px">共 0 条 · 索引号</span><span class="role">元数据</span></div>
+        <div class="rung dead"><span class="size">10.5px</span><span class="spec" style="font-size:10.5px">12.4 MB/s · 3/32 连接</span><span class="role">行内数据</span></div>
+        <div class="rung dead"><span class="size">11px</span><span class="spec" style="font-size:11px">任务结束自动定位到文件</span><span class="role">辅助说明</span></div>
+        <div class="rung"><span class="size">11.5px</span><span class="spec" style="font-size:11.5px">次要说明（保留并升级）</span><span class="role">→ 11.5</span></div>
+        <div class="rung"><span class="size">12 / 12.5px</span><span class="spec" style="font-size:12.5px">副标题、按钮文字</span><span class="role">→ 12.5</span></div>
+        <div class="rung"><span class="size">13 / 13.5px</span><span class="spec" style="font-size:13.5px">任务名、导航项</span><span class="role">→ 14</span></div>
+        <div class="rung"><span class="size">14 / 14.5px</span><span class="spec" style="font-size:14px">表单标签、正文</span><span class="role">→ 14</span></div>
+        <div class="rung"><span class="size">15 / 26 / 34</span><span class="spec" style="font-size:26px">页面标题等跳级</span><span class="role">→ 20 / 28</span></div>
+      </div>
+      <div>
+        <h3>提议 · 7 档</h3>
+        <div class="rung"><span class="size">10px</span><span class="spec" style="font-size:10px;letter-spacing:.14em">MICRO LABEL</span><span class="role">仅英文大写标签</span></div>
+        <div class="rung"><span class="size">11.5px</span><span class="spec" style="font-size:11.5px">辅助说明 / 行内元数据</span><span class="role">text-3</span></div>
+        <div class="rung"><span class="size">12.5px</span><span class="spec" style="font-size:12.5px">按钮、副标题、列表数据</span><span class="role">text-2</span></div>
+        <div class="rung"><span class="size">14px</span><span class="spec" style="font-size:14px">正文、表单标签、任务名</span><span class="role">text</span></div>
+        <div class="rung"><span class="size">16px</span><span class="spec" style="font-size:16px">区块小标题</span><span class="role">text</span></div>
+        <div class="rung"><span class="size">20px</span><span class="spec" style="font-size:20px">弹窗标题 / 分组标题</span><span class="role">text</span></div>
+        <div class="rung"><span class="size">28px</span><span class="spec" style="font-size:28px">页面主标题</span><span class="role">text</span></div>
+        <p class="note">中文最小信息字号建议不低于 11px；10px 只给全大写英文标签用（字形简单、有字距补偿）。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">04</span>控件尺寸与圆角</h2>
+    <p class="sub">按钮高度出现了 26 / 28 / 30 / 31 / 32 / 33 / 34 / 36 八种，圆角出现了 4 / 5 / 6 / 8 / 10 / 12 / 14 / 16 八种。视觉上看不出差别，但部件之间对不齐。</p>
+    <div class="card">
+      <table>
+        <thead><tr><th>维度</th><th>现状</th><th>提议</th><th>映射</th></tr></thead>
+        <tbody>
+          <tr><td>控件高度</td><td class="mono">26 / 28 / 30 / 31 / 32 / 33 / 34 / 36</td><td class="mono">28 / 32 / 36</td><td>紧凑行内 28 · 默认 32 · 主操作 36</td></tr>
+          <tr><td>圆角</td><td class="mono">4 / 5 / 6 / 8 / 10 / 12 / 14 / 16</td><td class="mono">4 / 8 / 12 / 16</td><td>标签 4 · 控件 8 · 卡片 12 · 容器 16</td></tr>
+          <tr><td>间距</td><td class="mono">基本 4 的倍数</td><td class="mono">4 / 8 / 12 / 16 / 24 / 32</td><td>保持，补齐 section 级 32</td></tr>
+          <tr><td>焦点环</td><td class="mono">1.5px accent</td><td class="mono">2px accent + 2px offset</td><td>1200px 宽屏下 1.5px 偏细</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">05</span>三处具体改造</h2>
+    <p class="sub">下面三组对照，是这次评审里收益最高的局部改动：不改变设计语言，只把信息推到可读的位置。</p>
+
+    <div class="compare" style="margin-bottom:18px">
+      <div class="pane">
+        <div class="tag">Before · <b>侧边栏项</b></div>
+        <div class="demo">
+          <div class="nav-old nav-active-old"><span class="idx">01</span><span style="flex:1">全部任务</span><span class="count">6</span></div>
+          <div class="nav-old" style="margin-top:2px"><span class="idx">02</span><span style="flex:1">下载中</span><span class="count">0</span></div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="tag">After · <b>侧边栏项</b></div>
+        <div class="demo">
+          <div class="nav-new nav-active-old"><span class="idx">01</span><span style="flex:1">全部任务</span><span class="count">6</span></div>
+          <div class="nav-new" style="margin-top:2px"><span class="idx">02</span><span style="flex:1">下载中</span><span class="count">0</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="margin:-6px 0 26px">序号保留（它是这套印刷语言的记忆点），但降为装饰层；标签 13→13.5px 提对比，计数 10.5→11.5px 并改用 <code>--text-3</code>。</p>
+
+    <div class="compare" style="margin-bottom:18px">
+      <div class="pane">
+        <div class="tag">Before · <b>报头信息行</b></div>
+        <div class="demo"><div class="col-old">任务<b>6</b>进行中<b>0</b>速率<b>—</b>磁盘<b>162 GB</b></div></div>
+      </div>
+      <div class="pane">
+        <div class="tag">After · <b>报头信息行</b></div>
+        <div class="demo"><div class="col-new"><span>任务<b>6</b></span><span>进行中<b>0</b></span><span>速率<b>—</b></span><span>磁盘<b>162 GB</b></span></div></div>
+      </div>
+    </div>
+    <p class="note" style="margin:-6px 0 26px">这里承载的是实时数据，属于“要看清”的信息：标签 9.5px→11px，数值 10.5px→12.5px 并升为 ink 色，形成“标签灰 / 数值黑”的两级节奏。</p>
+
+    <div class="compare">
+      <div class="pane">
+        <div class="tag">Before · <b>空状态</b></div>
+        <div class="demo">
+          <div class="empty-old">
+            <span class="zero">00</span>
+            <h4>还没有下载任务</h4>
+            <p>把链接粘到上面，回车即可开始分段加速下载。</p>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="tag">After · <b>空状态</b></div>
+        <div class="demo">
+          <div class="empty-new">
+            <div class="glyph"></div>
+            <h4>还没有下载任务</h4>
+            <p>把链接粘到上面，回车即可开始分段加速下载</p>
+            <div class="chips"><span class="chip">32 分段</span><span class="chip">多源并行</span><span class="chip">断点续传</span><span class="chip">HTTP · HLS · BT</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="margin-top:10px">去掉形似乱码的水印 “00”；把底部常驻的 SEGMENTS / SOURCES / RESUME / FORMATS 说明带收进空状态成为能力标签——只在“没有任务可看”时出现，有任务时把纵向空间还给列表。</p>
+  </section>
+
+  <section>
+    <h2><span class="num">06</span>问题清单与优先级</h2>
+    <p class="sub">P0 影响可用性，建议随下个版本一起改；P1 影响一致性；P2 属于打磨。</p>
+
+    <div class="issue">
+      <div class="sev p0">P0-1</div>
+      <div>
+        <h4>次要文字对比度不达标（3.40:1），且大量用于 9–11px</h4>
+        <p><code>--text-3</code> 47 处引用，包含报头数据行、任务元信息、设置项说明、页脚。WCAG AA 要求 4.5:1，小字更需余量。</p>
+        <div class="fix"><b>FIX</b> 改为 <code>#6b6960</code>（5.41 / 4.66），原值降级为 <code>--text-4</code> 仅作装饰。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p0">P0-2</div>
+      <div>
+        <h4>信息字号低于可读下限（8.5 / 9 / 9.5px 承载真实信息）</h4>
+        <p>页脚、报头数据、表格列头都用 9–9.5px。在 125% / 150% 缩放的笔记本上会糊成一团。</p>
+        <div class="fix"><b>FIX</b> 信息类最小 11.5px；10px 仅限全大写英文标签；页脚 9→10px。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p0">P0-3</div>
+      <div>
+        <h4>版本语义混乱：软件已是 2.2.10，却显示“当前已是最新版本（2.2.0）”</h4>
+        <p>设置页把“清单里的最新版”当成了“本机版本”展示；目标版本下拉也来自旧清单。用户会误判自己装的是旧版。</p>
+        <div class="fix"><b>FIX</b> 文案拆成两行：<code>当前 2.2.10</code> 与 <code>清单最新 2.2.0（未同步）</code>；对比基准改用 <code>upd.current</code>。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p1">P1-1</div>
+      <div>
+        <h4>字号阶梯碎片化：18 档，相邻差 0.5px</h4>
+        <p>看不出层级差别，却增加了维护成本与不一致风险。</p>
+        <div class="fix"><b>FIX</b> 收敛到 7 档并全部走 <code>--fs-*</code> 变量。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p1">P1-2</div>
+      <div>
+        <h4>控件高度 8 种、圆角 8 种，部件视觉基线对不齐</h4>
+        <p>例如主按钮 34px、次按钮 30px、导航项 33px、设置项 32px，同一行里会出现 2px 的错位。</p>
+        <div class="fix"><b>FIX</b> 高度 28 / 32 / 36；圆角 4 / 8 / 12 / 16；全部 token 化。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p1">P1-3</div>
+      <div>
+        <h4>同一信息出现两次：报头副标题 vs 底部能力带</h4>
+        <p>“分段、多源、断点续传”与 “SEGMENTS / SOURCES / RESUME / FORMATS” 语义重复，占掉约 90px 纵向空间。</p>
+        <div class="fix"><b>FIX</b> 能力说明收进空状态，常驻带移除，列表获得更多高度。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p2">P2-1</div>
+      <div>
+        <h4>空状态水印 “00” 易被误读为渲染残留</h4>
+        <p>52px、透明度 5%，位置贴着表格右上角，与内容无关联。</p>
+        <div class="fix"><b>FIX</b> 换成与功能相关的线性图标，或改为极淡的数字计数水印并锚定列表中心。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p2">P2-2</div>
+      <div>
+        <h4>空闲时速率卡仍占一整块：26px 空白柱 + “—”</h4>
+        <p>没有速率时这张卡只提供 162 GB 可用磁盘信息，视觉重量与信息量不匹配。</p>
+        <div class="fix"><b>FIX</b> 空闲态压成单行“空闲 · 162 GB 可用”，有速率时再展开为柱图。</div>
+      </div>
+    </div>
+    <div class="issue">
+      <div class="sev p2">P2-3</div>
+      <div>
+        <h4>缺少 reduced-motion 与键盘可达性收尾</h4>
+        <p>抽屉 300ms 网格动画、柱图 400ms 高度动画未响应系统“减少动态效果”；弹窗内 Tab 焦点未做陷阱。</p>
+        <div class="fix"><b>FIX</b> 加 <code>@media (prefers-reduced-motion: reduce)</code>；弹窗聚焦到首个可交互元素并循环 Tab。</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">07</span>建议新增的设计变量</h2>
+    <p class="sub">一次性把散落的数字收进 token，后续改一处即可全局生效。</p>
+    <div class="tokens">
+      <div class="tok"><div class="k">--text-3</div><div class="v">#6b6960</div><div class="n">信息性次要文字（AA 4.66:1）</div></div>
+      <div class="tok"><div class="k">--text-4</div><div class="v">#8c8a82</div><div class="n">仅装饰，不承载信息</div></div>
+      <div class="tok"><div class="k">--fs-micro → --fs-2xl</div><div class="v">10 · 11.5 · 12.5 · 14 · 16 · 20 · 28</div><div class="n">字号阶梯</div></div>
+      <div class="tok"><div class="k">--h-sm / --h-md / --h-lg</div><div class="v">28 / 32 / 36</div><div class="n">控件高度</div></div>
+      <div class="tok"><div class="k">--r-xs / sm / md / lg</div><div class="v">4 / 8 / 12 / 16</div><div class="n">圆角阶梯</div></div>
+      <div class="tok"><div class="k">--space-*</div><div class="v">4 / 8 / 12 / 16 / 24 / 32</div><div class="n">间距节奏</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">08</span>落地顺序</h2>
+    <p class="sub">按“改动面 / 风险 / 收益”排序，前两步只动 CSS 变量，不碰布局。</p>
+    <div class="card">
+      <table>
+        <thead><tr><th style="width:12%">阶段</th><th style="width:40%">内容</th><th style="width:18%">涉及文件</th><th>风险</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">Step 1</td><td>换 <code>--text-3</code>、新增 <code>--text-4</code>，把装饰性用法迁移过去</td><td class="mono">base.css + 各组件</td><td>低 · 纯配色</td></tr>
+          <tr><td class="mono">Step 2</td><td>字号阶梯收敛、控件高度/圆角 token 化</td><td class="mono">base.css + 全组件</td><td>低 · 需逐屏回归</td></tr>
+          <tr><td class="mono">Step 3</td><td>报头信息行、侧边栏项、设置分组标题重排</td><td class="mono">App.vue / AppSidebar / SettingsDialog</td><td>中 · 布局微调</td></tr>
+          <tr><td class="mono">Step 4</td><td>空状态改版 + 移除底部能力带 + 速率卡空闲态</td><td class="mono">TaskList / AppSidebar</td><td>中 · 需截图回归</td></tr>
+          <tr><td class="mono">Step 5</td><td>版本语义修正、reduced-motion、焦点陷阱</td><td class="mono">SettingsDialog / Modal</td><td>低 · 逻辑+样式</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <span>FERRY / DESIGN REVIEW</span>
+    <span>UI DESIGNER · 2026-11-16</span>
+  </footer>
+</div>
+</body>
+</html>

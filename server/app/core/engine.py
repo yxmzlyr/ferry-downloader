@@ -1,0 +1,441 @@
+"""调度引擎：任务并发控制、进度采样、状态广播、订阅轮询、持久化。"""
+from __future__ import annotations
+
+import asyncio
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..config import DATA_DIR
+from ..store.repo import SettingsRepo, SubscriptionRepo, TaskRepo
+from .base_task import ACTIVE_STATES, BaseTask
+from .browser_task import BrowserTask
+from .creator import build_record
+from .feed import fetch_feed, match_keywords
+from .fsutil import remove_dir, remove_path
+from .hls_task import HlsTask
+from .http_task import HttpTask
+from .probe import build_headers
+from .throttle import RateLimiter
+from . import updater
+from .torrent import TorrentEngine
+from .torrent_task import TorrentTask
+from .video_task import VideoTask
+
+MAX_TASKS_IN_SNAPSHOT = 512  # 单帧最多推送的任务数，避免前端被超大列表拖慢
+MAX_ITEMS_PER_CHECK = 5
+MAX_SEEN_ITEMS = 2000  # 每个订阅保留的已见条目上限
+
+
+class Engine:
+    def __init__(
+        self, repo: TaskRepo, settings_repo: SettingsRepo, sub_repo: SubscriptionRepo
+    ) -> None:
+        self._repo = repo
+        self._settings_repo = settings_repo
+        self._subs = sub_repo
+        self._tasks: dict[str, BaseTask] = {}
+        self._queue: asyncio.Queue[str] = asyncio.Queue()
+        self._subscribers: set[asyncio.Queue] = set()
+        self._global = RateLimiter(int(settings_repo.get("global_speed_limit") or 0))
+        self._torrent = TorrentEngine()
+        self._client: httpx.AsyncClient | None = None
+        self._current_proxy: str | None = None
+        self._scheduler: asyncio.Task | None = None
+        self._ticker: asyncio.Task | None = None
+        self._feeds: asyncio.Task | None = None
+        self._update: asyncio.Task | None = None
+        self._queued: set[str] = set()
+        self._running: set[asyncio.Task] = set()
+
+    # ---------------------------------------------------------------- 启动/关闭
+    def _new_client(self, proxy: str | None) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=httpx.Timeout(connect=20.0, read=60.0, write=30.0, pool=20.0),
+            limits=httpx.Limits(max_connections=256, max_keepalive_connections=64),
+            proxy=proxy,
+        )
+
+    async def start(self) -> None:
+        proxy = str(self._settings_repo.get("proxy") or "").strip() or None
+        self._current_proxy = proxy
+        self._client = self._new_client(proxy)
+        self._repo.reset_stale()
+        for record in self._repo.list():
+            self._tasks[record["id"]] = self._build(record)
+        self._scheduler = asyncio.create_task(self._schedule_loop(), name="scheduler")
+        self._ticker = asyncio.create_task(self._tick_loop(), name="ticker")
+        self._feeds = asyncio.create_task(self._feed_loop(), name="feeds")
+        self._update = asyncio.create_task(self._auto_update(), name="auto-update")
+
+    async def stop(self) -> None:
+        for handle in (self._scheduler, self._ticker, self._feeds, self._update):
+            if handle:
+                handle.cancel()
+        for runner in list(self._running):
+            runner.cancel()
+        for task in list(self._tasks.values()):
+            if task.active:
+                await task.shutdown()
+        self._torrent.shutdown()
+        if self._client:
+            await self._client.aclose()
+
+    def _build(self, record: dict[str, Any]) -> BaseTask:
+        common = {
+            "repo": self._repo,
+            "client": self._client,
+            "settings": self._settings_repo.all(),
+            "global_limiter": self._global,
+        }
+        kind = record.get("kind") or "http"
+        if kind == "torrent":
+            return TorrentTask(record, torrent_engine=self._torrent, **common)  # type: ignore[arg-type]
+        if kind == "hls":
+            return HlsTask(record, **common)  # type: ignore[arg-type]
+        if kind == "video":
+            return VideoTask(record, **common)  # type: ignore[arg-type]
+        if kind == "browser":
+            return BrowserTask(record, **common)  # type: ignore[arg-type]
+        return HttpTask(record, **common)  # type: ignore[arg-type]
+
+    # ---------------------------------------------------------------- 基础访问
+    @property
+    def repo(self) -> TaskRepo:
+        return self._repo
+
+    @property
+    def settings_repo(self) -> SettingsRepo:
+        return self._settings_repo
+
+    @property
+    def sub_repo(self) -> SubscriptionRepo:
+        return self._subs
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        assert self._client is not None
+        return self._client
+
+    def settings(self) -> dict[str, Any]:
+        return self._settings_repo.all()
+
+    # ---------------------------------------------------------------- 任务操作
+    def create(self, record: dict[str, Any], autostart: bool = True) -> BaseTask:
+        task = self._build(record)
+        self._tasks[task.id] = task
+        if autostart and self._settings_repo.get("auto_start"):
+            self.enqueue(task.id)
+        elif task.status == "queued":
+            task.status = "paused"
+            self._repo.update(task.id, status="paused")
+        return task
+
+    def get(self, task_id: str) -> BaseTask | None:
+        return self._tasks.get(task_id)
+
+    def enqueue(self, task_id: str) -> None:
+        if task_id in self._queued:
+            return
+        task = self._tasks.get(task_id)
+        if not task or task.status == "done":
+            return
+        task.status = "queued"
+        self._queued.add(task_id)
+        self._queue.put_nowait(task_id)
+
+    async def pause(self, task_id: str) -> None:
+        task = self._tasks.get(task_id)
+        if not task:
+            return
+        self._queued.discard(task_id)
+        await task.pause()
+
+    async def resume(self, task_id: str) -> None:
+        task = self._tasks.get(task_id)
+        if not task:
+            return
+        if task.status in ACTIVE_STATES:
+            return
+        task.error = None
+        # BT 任务需要把 libtorrent handle 一并恢复，不能只重新入队
+        task.resume()
+        self.enqueue(task_id)
+
+    async def cancel(self, task_id: str) -> None:
+        task = self._tasks.get(task_id)
+        if not task:
+            return
+        self._queued.discard(task_id)
+        await task.cancel()
+
+    def remove(self, task_id: str, delete_files: bool = False) -> None:
+        task = self._tasks.pop(task_id, None)
+        self._queued.discard(task_id)
+        if task:
+            task.dispose(delete_files)
+            remove_dir(task.workspace)
+            if delete_files and task.kind != "torrent" and task.final_path:
+                remove_path(task.final_path)
+        self._repo.delete(task_id)
+
+    async def pause_all(self) -> int:
+        targets = [
+            task.id for task in list(self._tasks.values())
+            if task.status in ("downloading", "merging", "probing", "queued")
+        ]
+        for task_id in targets:
+            await self.pause(task_id)
+        if targets:
+            self._broadcast(self.snapshot())
+        return len(targets)
+
+    async def resume_all(self) -> int:
+        targets = [
+            task.id for task in list(self._tasks.values())
+            if task.status in ("paused", "cancelled")
+        ]
+        for task_id in targets:
+            await self.resume(task_id)
+        if targets:
+            self._broadcast(self.snapshot())
+        return len(targets)
+
+    async def retry_failed(self) -> int:
+        targets = [
+            task.id for task in list(self._tasks.values())
+            if task.status == "error"
+        ]
+        for task_id in targets:
+            await self.resume(task_id)
+        if targets:
+            self._broadcast(self.snapshot())
+        return len(targets)
+
+    def clear_done(self, delete_files: bool = False) -> int:
+        targets = [
+            task.id for task in list(self._tasks.values())
+            if task.status == "done"
+        ]
+        for task_id in targets:
+            self.remove(task_id, delete_files=delete_files)
+        if targets:
+            self._broadcast(self.snapshot())
+        return len(targets)
+
+    def apply_settings(self) -> dict[str, Any]:
+        settings = self._settings_repo.all()
+        self._global.set_rate(int(settings["global_speed_limit"]))
+        self._torrent.apply_limits(settings)
+        for task in self._tasks.values():
+            task.apply_settings(settings)
+        return settings
+
+    async def reload_client_if_needed(self) -> bool:
+        """代理设置变更时热重建共享 HTTP 客户端，无需重启应用。"""
+        if self._client is None:
+            return False
+        new_proxy = str(self._settings_repo.get("proxy") or "").strip() or None
+        if new_proxy == self._current_proxy:
+            return False
+        old_client = self._client
+        new_client = self._new_client(new_proxy)
+        self._client = new_client
+        self._current_proxy = new_proxy
+        for task in self._tasks.values():
+            task._client = new_client  # noqa: SLF001
+
+        async def _close_later(client: httpx.AsyncClient) -> None:
+            # 给正在传输中的分片短缓冲窗口，随后安全释放旧连接池
+            if any(t.active for t in self._tasks.values()):
+                await asyncio.sleep(2.0)
+            try:
+                await client.aclose()
+            except Exception:
+                pass
+
+        asyncio.create_task(_close_later(old_client), name="close-old-http-client")
+        return True
+
+    # ---------------------------------------------------------------- 调度
+    async def _schedule_loop(self) -> None:
+        while True:
+            task_id = await self._queue.get()
+            self._queued.discard(task_id)
+            while len(self._running) >= int(self._settings_repo.get("max_concurrent_tasks") or 1):
+                await asyncio.sleep(0.2)
+            task = self._tasks.get(task_id)
+            # 排队期间可能已被暂停/取消/删除：只启动仍处于 queued 的任务
+            if not task or task.status != "queued":
+                continue
+            runner = asyncio.create_task(self._run_task(task), name=f"slot-{task_id}")
+            self._running.add(runner)
+            runner.add_done_callback(self._running.discard)
+
+    async def _run_task(self, task: BaseTask) -> None:
+        task.start()
+        await task.run_to_end()
+
+    # ---------------------------------------------------------------- 订阅
+    async def _feed_loop(self) -> None:
+        while True:
+            try:
+                await self.poll_subscriptions()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.sleep(60)
+
+    async def poll_subscriptions(self) -> None:
+        now = time.time()
+        for sub in self._subs.list():
+            if not sub["enabled"]:
+                continue
+            last = sub["last_check"] or 0
+            if now - last < int(sub["interval_min"]) * 60:
+                continue
+            try:
+                await self.check_subscription(sub)
+            except Exception:
+                continue
+
+    async def check_subscription(self, sub: dict[str, Any]) -> int:
+        """返回本次新建的任务数。首次检查只记录基线，不批量补下历史条目。"""
+        baseline = sub["last_check"] is None
+        items = await fetch_feed(self.client, sub["url"], build_headers(str(self.settings()["user_agent"])))
+        seen = list(sub["seen"])
+        seen_set = set(seen)
+        directory = Path(sub["directory"]).expanduser()
+        directory.mkdir(parents=True, exist_ok=True)
+
+        created = 0
+        for item in reversed(items):
+            if item.uid in seen_set:
+                continue
+            seen.append(item.uid)
+            seen_set.add(item.uid)
+            if baseline:
+                continue
+            if not match_keywords(item.title, sub["keywords"]):
+                continue
+            if created >= MAX_ITEMS_PER_CHECK:
+                continue
+            target = item.target
+            if not target:
+                continue
+            try:
+                record = await build_record(
+                    self._repo,
+                    client=self.client,
+                    url=target,
+                    mirrors=[],
+                    directory=directory,
+                    filename=None,
+                    connections=int(self.settings()["connections"]),
+                    headers={},
+                    checksum_type=self.settings()["checksum_type"],
+                    checksum=None,
+                    start=True,
+                )
+                self.create(record, autostart=True)
+                created += 1
+            except Exception:
+                continue
+
+        # 保留足够的去重窗口：过小会让首次基线里较早的条目在下一轮被当成新条目
+        self._subs.update(
+            sub["id"], seen=seen[-MAX_SEEN_ITEMS:], last_check=time.time()
+        )
+        return created
+
+    def resolve_update_source(self) -> str:
+        """设置里的更新源优先；为空时寻找投放的 update-source.json。"""
+        source = (self._settings_repo.get("update_source") or "").strip()
+        if source:
+            return source
+        import sys
+
+        candidates = [DATA_DIR / "update-source.json"]
+        if getattr(sys, "frozen", False):
+            candidates.append(Path(sys.executable).parent / "update-source.json")
+        for candidate in candidates:
+            try:
+                if candidate.is_file():
+                    return str(candidate)
+            except OSError:
+                continue
+        return ""
+
+    async def _auto_update(self) -> None:
+        await asyncio.sleep(12)
+        source = self.resolve_update_source()
+        if not source:
+            return
+        try:
+            await updater.check(source, self._client)
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- 采样与广播
+    async def _tick_loop(self) -> None:
+        last = time.monotonic()
+        counter = 0
+        while True:
+            await asyncio.sleep(0.5)
+            now = time.monotonic()
+            dt = max(now - last, 1e-3)
+            last = now
+            for task in self._tasks.values():
+                task.sample_speed(dt)
+            self._broadcast(self.snapshot())
+            counter += 1
+            if counter % 8 == 0:
+                self._persist_progress()
+
+    def _persist_progress(self) -> None:
+        for task in self._tasks.values():
+            if task.active:
+                self._repo.update(task.id, downloaded=task.downloaded)
+
+    def snapshot(self) -> dict[str, Any]:
+        tasks = sorted(self._tasks.values(), key=lambda item: item.created_at, reverse=True)
+        payload = [task.snapshot() for task in tasks[:MAX_TASKS_IN_SNAPSHOT]]
+        speed = sum(task.speed for task in tasks if task.status == "downloading")
+        return {
+            "tasks": payload,
+            "stats": {
+                "speed": speed,
+                "active": sum(1 for task in tasks if task.status == "downloading"),
+                "queued": sum(1 for task in tasks if task.status == "queued"),
+                "done": sum(1 for task in tasks if task.status == "done"),
+                "paused": sum(1 for task in tasks if task.status in ("paused", "cancelled")),
+                "error": sum(1 for task in tasks if task.status == "error"),
+                "total": len(tasks),
+            },
+            "settings": self._settings_repo.all(),
+            "ts": time.time(),
+        }
+
+    def subscribe(self) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=4)
+        self._subscribers.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue) -> None:
+        self._subscribers.discard(queue)
+
+    def _broadcast(self, payload: dict[str, Any]) -> None:
+        for queue in list(self._subscribers):
+            if queue.full():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                queue.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass

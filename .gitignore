@@ -1,0 +1,39 @@
+# Python / venv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# Frontend build & dependencies
+node_modules/
+web/dist/
+web/.vite/
+
+# Runtime data, downloads & test artifacts
+data/
+downloads/
+testdata/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# PyInstaller & release binary artifacts (published via GitHub Releases)
+build/
+dist/
+_release_archive/
+installer/ferry-app.zip
+release/*.zip
+release/*.exe
+release/shots/
+release/更新源说明.md
+test_pw.spec
+多程下载器.spec
+
+# Local workspace / IDE / hosting metadata
+.workbuddy/
+.wbapp_*.genie
+.DS_Store
+Thumbs.db

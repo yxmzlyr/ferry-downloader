@@ -1,0 +1,2437 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ferry（多程下载器）· 4 套现代桌面 UI 与布局方案交互原型</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    font-family: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #0b0d12;
+    color: #eef0f6;
+    display: flex;
+    flex-direction: column;
+  }
+  button, input, select, textarea { font-family: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .mono {
+    font-family: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* =========================================================================
+     顶部设计方案评审控制栏（不属于软件本体，仅用于切换和对比 4 套方案）
+  ========================================================================= */
+  .studio-bar {
+    flex: none;
+    height: 52px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #0d0f15;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    z-index: 50;
+    user-select: none;
+  }
+  .studio-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 10px;
+    border-right: 1px solid rgba(255, 255, 255, 0.1);
+    white-space: nowrap;
+  }
+  .studio-dot {
+    width: 10px; height: 10px; border-radius: 3px;
+    background: linear-gradient(135deg, #6e7bf2, #38bdf8);
+    box-shadow: 0 0 12px rgba(110, 123, 242, 0.65);
+  }
+  .studio-brand strong { font-size: 13px; letter-spacing: 0.02em; font-weight: 600; color: #f3f5fa; }
+  .studio-brand span { font-size: 11px; color: #7e8599; }
+
+  .scheme-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .scheme-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.03);
+    color: #a6aec4;
+    font-size: 12px;
+    transition: all 0.16s ease;
+    white-space: nowrap;
+  }
+  .scheme-tab:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+  .scheme-tab.active {
+    background: rgba(110, 123, 242, 0.18);
+    border-color: rgba(110, 123, 242, 0.6);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(110, 123, 242, 0.25) inset;
+  }
+  .scheme-swatch {
+    width: 12px; height: 12px; border-radius: 4px; flex: none;
+    border: 1px solid rgba(255,255,255,0.28);
+  }
+  .scheme-tab kbd {
+    font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    background: rgba(255,255,255,0.08); color: #8c95ae;
+    font-family: inherit;
+  }
+  .scheme-tab.active kbd { background: rgba(110,123,242,0.35); color: #dbe2ff; }
+
+  .studio-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .studio-btn {
+    height: 30px; padding: 0 11px; border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.04);
+    color: #c5ccdf; font-size: 12px;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .studio-btn:hover { background: rgba(255,255,255,0.09); color: #fff; }
+  .studio-btn.on { border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; background: rgba(52,211,153,0.1); }
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
+
+  /* 预览舞台外框 */
+  .canvas-stage {
+    flex: 1;
+    min-height: 0;
+    padding: 16px 20px 18px;
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    background:
+      radial-gradient(circle at 20% 0%, rgba(99, 102, 241, 0.12), transparent 40%),
+      radial-gradient(circle at 80% 100%, rgba(56, 189, 248, 0.09), transparent 42%),
+      #090b10;
+    transition: background 0.35s ease;
+  }
+  .canvas-stage[data-scheme="sequoia"],
+  .canvas-stage[data-scheme="arc"] {
+    background:
+      radial-gradient(circle at 15% 15%, rgba(147, 197, 253, 0.25), transparent 45%),
+      radial-gradient(circle at 85% 85%, rgba(216, 180, 254, 0.22), transparent 45%),
+      #141824;
+  }
+
+  /* =========================================================================
+     桌面窗口本体 + 4 套设计系统 Token
+  ========================================================================= */
+  .app-window {
+    width: 100%;
+    max-width: 1480px;
+    height: 100%;
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.25s ease;
+  }
+
+  /* ---------- 方案 A: Linear Obsidian（曜石线框 · 双栏指挥台） ---------- */
+  .app-window[data-scheme="linear"] {
+    --bg: #0b0d12;
+    --bg-elev: #11141c;
+    --bg-card: #141822;
+    --bg-hover: #191e2b;
+    --bg-input: #0e1118;
+    --glass: rgba(17, 20, 28, 0.82);
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --text: #f1f3f9;
+    --text-2: #9ba3b8;
+    --text-3: #646c82;
+    --accent: #6e7bf2;
+    --accent-soft: rgba(110, 123, 242, 0.16);
+    --accent-ink: #c7ceff;
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.14);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.14);
+    --bad: #f87171;
+    --bad-soft: rgba(248, 113, 113, 0.14);
+    --btn-bg: #6e7bf2;
+    --btn-fg: #ffffff;
+    --shadow-card: 0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px -12px rgba(0,0,0,0.6);
+    background:
+      radial-gradient(ellipse 65% 32% at 50% 0%, rgba(110, 123, 242, 0.14), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 32px 90px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(110, 123, 242, 0.08);
+  }
+
+  /* ---------- 方案 B: macOS Sequoia Glass（霜璃浅昼 · 经典通透三栏） ---------- */
+  .app-window[data-scheme="sequoia"] {
+    --bg: #eef2f8;
+    --bg-elev: rgba(255, 255, 255, 0.72);
+    --bg-card: rgba(255, 255, 255, 0.86);
+    --bg-hover: rgba(255, 255, 255, 0.98);
+    --bg-input: rgba(255, 255, 255, 0.85);
+    --glass: rgba(246, 249, 254, 0.72);
+    --line: rgba(15, 23, 42, 0.09);
+    --line-strong: rgba(15, 23, 42, 0.18);
+    --text: #111827;
+    --text-2: #4b5563;
+    --text-3: #7b8494;
+    --accent: #0071e3;
+    --accent-soft: rgba(0, 113, 227, 0.11);
+    --accent-ink: #0058b3;
+    --ok: #15803d;
+    --ok-soft: rgba(21, 128, 61, 0.11);
+    --warn: #b45309;
+    --warn-soft: rgba(180, 83, 9, 0.11);
+    --bad: #dc2626;
+    --bad-soft: rgba(220, 38, 38, 0.11);
+    --btn-bg: #0071e3;
+    --btn-fg: #ffffff;
+    --shadow-card: 0 1px 0 rgba(255,255,255,0.9) inset, 0 8px 24px -14px rgba(15, 23, 42, 0.18);
+    background:
+      radial-gradient(circle at 8% 12%, rgba(147, 197, 253, 0.42), transparent 42%),
+      radial-gradient(circle at 90% 10%, rgba(233, 213, 255, 0.42), transparent 40%),
+      radial-gradient(circle at 70% 95%, rgba(167, 243, 208, 0.30), transparent 42%),
+      #f2f5fb;
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(15,23,42,0.12);
+  }
+
+  /* ---------- 方案 C: Arc Studio Bento（极光画框 · 顶栏双列卡片流） ---------- */
+  .app-window[data-scheme="arc"] {
+    --bg: #f6f7fb;
+    --bg-elev: rgba(255, 255, 255, 0.85);
+    --bg-card: #ffffff;
+    --bg-hover: #f9faff;
+    --bg-input: #f2f4fa;
+    --glass: rgba(255, 255, 255, 0.78);
+    --line: rgba(30, 35, 60, 0.09);
+    --line-strong: rgba(30, 35, 60, 0.18);
+    --text: #161826;
+    --text-2: #525870;
+    --text-3: #838aa3;
+    --accent: #5b5ce6;
+    --accent-soft: rgba(91, 92, 230, 0.11);
+    --accent-ink: #4344c4;
+    --ok: #0d9488;
+    --ok-soft: rgba(13, 148, 136, 0.12);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.12);
+    --bad: #e11d48;
+    --bad-soft: rgba(225, 29, 72, 0.11);
+    --btn-bg: #161826;
+    --btn-fg: #ffffff;
+    --shadow-card: 0 2px 10px -4px rgba(30, 35, 60, 0.08), 0 12px 28px -18px rgba(91, 92, 230, 0.22);
+    background: linear-gradient(135deg, #d7e3ff 0%, #f1defa 48%, #d7f3ef 100%);
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.78);
+    padding: 0 10px 10px;
+    box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.55);
+  }
+
+  /* ---------- 方案 D: Raycast Frost Dark（雾碳悬浮 · 极窄图标轨 + 高密度宽表） ---------- */
+  .app-window[data-scheme="raycast"] {
+    --bg: #111217;
+    --bg-elev: rgba(24, 26, 34, 0.78);
+    --bg-card: rgba(27, 30, 40, 0.74);
+    --bg-hover: rgba(38, 42, 56, 0.85);
+    --bg-input: rgba(16, 17, 23, 0.82);
+    --glass: rgba(22, 24, 32, 0.82);
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.17);
+    --text: #f4f4f6;
+    --text-2: #a0a4b8;
+    --text-3: #686d82;
+    --accent: #ff6363;
+    --accent-soft: rgba(255, 99, 99, 0.15);
+    --accent-ink: #ff9c9c;
+    --ok: #38bdf8;
+    --ok-soft: rgba(56, 189, 248, 0.14);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --bad: #fb7185;
+    --bad-soft: rgba(251, 113, 133, 0.15);
+    --btn-bg: linear-gradient(135deg, #ff6363, #ff8563);
+    --btn-fg: #ffffff;
+    --shadow-card: 0 1px 0 rgba(255,255,255,0.08) inset, 0 14px 32px -16px rgba(0,0,0,0.7);
+    background:
+      radial-gradient(circle at 18% 0%, rgba(255, 99, 99, 0.14), transparent 40%),
+      radial-gradient(circle at 86% 18%, rgba(56, 189, 248, 0.11), transparent 42%),
+      #111217;
+    color: var(--text);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 36px 95px -24px rgba(0, 0, 0, 0.88);
+  }
+
+  /* =========================================================================
+     窗口标题栏（原生 WebView2 无边框标题栏风格）
+  ========================================================================= */
+  .titlebar {
+    flex: none;
+    height: 42px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    user-select: none;
+    position: relative;
+    z-index: 10;
+  }
+  .app-window[data-scheme="linear"] .titlebar,
+  .app-window[data-scheme="raycast"] .titlebar {
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .app-window[data-scheme="sequoia"] .titlebar {
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.45);
+    backdrop-filter: blur(20px);
+  }
+  .app-window[data-scheme="arc"] .titlebar {
+    height: 44px;
+    padding: 0 6px;
+  }
+
+  .tb-brand {
+    display: flex; align-items: center; gap: 9px;
+  }
+  .tb-logo {
+    width: 22px; height: 22px; border-radius: 7px;
+    display: grid; place-items: center;
+    background: var(--accent);
+    color: #fff;
+    box-shadow: 0 4px 12px -3px var(--accent);
+  }
+  .tb-name { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+  .tb-tag {
+    font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--text-3); padding: 2px 6px; border-radius: 5px;
+    border: 1px solid var(--line);
+  }
+  .tb-spacer { flex: 1; }
+
+  /* 标题栏中的快捷控制：速率徽章 / 快捷限速 / SSE 状态 / 窗口按钮 */
+  .tb-pill {
+    height: 26px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg-elev);
+    color: var(--text-2);
+    font-size: 11.5px;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: all 0.15s ease;
+    position: relative;
+  }
+  .tb-pill:hover { border-color: var(--line-strong); color: var(--text); }
+  .tb-pill.limited { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+  .tb-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+
+  .win-ctrls { display: flex; align-items: center; gap: 6px; margin-left: 6px; }
+  .win-btn {
+    width: 28px; height: 26px; border-radius: 7px; border: none;
+    background: transparent; color: var(--text-3);
+    display: grid; place-items: center;
+    transition: all 0.14s ease;
+  }
+  .win-btn:hover { background: var(--line); color: var(--text); }
+  .win-btn.close:hover { background: #e11d48; color: #fff; }
+
+  /* =========================================================================
+     主工作区外壳 —— 4 种截然不同的真实布局结构！
+  ========================================================================= */
+  .app-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* 方案 C (Arc) 内部圆角画布壳 */
+  .app-window[data-scheme="arc"] .app-shell {
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(24px);
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 14px 40px -18px rgba(30, 35, 60, 0.25), 0 1px 0 rgba(255,255,255,1) inset;
+    flex-direction: column;
+  }
+
+  /* ---------- 侧边栏（方案 A/B 正常宽侧栏；方案 D 极窄 64px 图标轨；方案 C 隐藏改顶栏） ---------- */
+  .sidebar {
+    flex: none;
+    width: 224px;
+    padding: 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    border-right: 1px solid var(--line);
+    background: var(--glass);
+    backdrop-filter: blur(24px);
+    transition: width 0.25s ease;
+  }
+  .app-window[data-scheme="arc"] .sidebar { display: none; }
+  .app-window[data-scheme="raycast"] .sidebar {
+    width: 64px;
+    padding: 12px 8px;
+    align-items: center;
+  }
+
+  .nav-group-label {
+    font-size: 10px; font-weight: 600; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--text-3);
+    padding: 0 10px; margin: 4px 0 4px;
+  }
+  .app-window[data-scheme="raycast"] .nav-group-label { display: none; }
+
+  .nav-list { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+  .nav-item {
+    height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid transparent;
+    background: transparent; color: var(--text-2);
+    display: flex; align-items: center; gap: 9px;
+    font-size: 13px; text-align: left;
+    transition: all 0.15s ease;
+    position: relative;
+  }
+  .nav-item:hover { background: var(--line); color: var(--text); }
+  .nav-item.active {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-weight: 500;
+    border-color: transparent;
+  }
+  .app-window[data-scheme="linear"] .nav-item.active {
+    border-color: rgba(110, 123, 242, 0.28);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset;
+  }
+  .app-window[data-scheme="sequoia"] .nav-item.active {
+    background: rgba(0, 113, 227, 0.12);
+    color: #0066cc;
+  }
+  .nav-item .count {
+    margin-left: auto;
+    font-size: 11px; padding: 1px 7px; border-radius: 999px;
+    background: var(--line); color: var(--text-3);
+  }
+  .nav-item.active .count { background: var(--accent); color: #fff; }
+
+  .app-window[data-scheme="raycast"] .nav-item {
+    width: 44px; height: 42px; padding: 0; justify-content: center; margin: 0 auto;
+  }
+  .app-window[data-scheme="raycast"] .nav-item .nav-label,
+  .app-window[data-scheme="raycast"] .nav-item .count { display: none; }
+  .app-window[data-scheme="raycast"] .nav-item[data-badge]:not([data-badge="0"])::after {
+    content: attr(data-badge);
+    position: absolute; top: 4px; right: 4px;
+    min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+    background: var(--accent); color: #fff; font-size: 9.5px; font-weight: 600;
+    display: grid; place-items: center;
+  }
+
+  /* 侧栏底部实时遥测卡（波形图 + 磁盘进度条） */
+  .side-spacer { flex: 1; }
+  .telemetry-card {
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg-card);
+    box-shadow: var(--shadow-card);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .app-window[data-scheme="raycast"] .telemetry-card { display: none; }
+  .tele-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .tele-title { font-size: 10.5px; color: var(--text-3); letter-spacing: 0.06em; text-transform: uppercase; }
+  .tele-speed { font-size: 14px; font-weight: 600; color: var(--text); }
+  .spark-svg { width: 100%; height: 40px; display: block; overflow: visible; }
+  .disk-bar { height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .disk-fill { height: 100%; border-radius: 99px; background: var(--accent); width: 62%; }
+  .disk-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); }
+
+  .settings-btn {
+    height: 36px; padding: 0 12px; border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--bg-card);
+    color: var(--text-2);
+    display: flex; align-items: center; gap: 9px; font-size: 12.5px;
+    transition: all 0.15s ease;
+  }
+  .settings-btn:hover { border-color: var(--line-strong); color: var(--text); }
+  .app-window[data-scheme="raycast"] .settings-btn {
+    width: 44px; height: 42px; padding: 0; justify-content: center;
+  }
+  .app-window[data-scheme="raycast"] .settings-btn span { display: none; }
+
+  /* ---------- 方案 C (Arc) 专属顶部导航 + 横向 Bento 遥测条 ---------- */
+  .arc-topbar {
+    display: none;
+    flex: none;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    align-items: center;
+    gap: 14px;
+    background: rgba(255, 255, 255, 0.7);
+  }
+  .app-window[data-scheme="arc"] .arc-topbar { display: flex; }
+
+  .arc-nav-pills {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 11px;
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  .arc-pill {
+    height: 30px; padding: 0 12px; border-radius: 8px; border: none;
+    background: transparent; color: var(--text-2); font-size: 12.5px;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .arc-pill:hover { color: var(--text); }
+  .arc-pill.active {
+    background: #fff; color: var(--accent); font-weight: 600;
+    box-shadow: 0 2px 8px -2px rgba(30, 35, 60, 0.14);
+  }
+  .arc-pill b { font-size: 11px; opacity: 0.7; font-weight: 500; }
+
+  .arc-bento-strip {
+    display: none;
+    grid-template-columns: 1.5fr 1fr 1fr 1fr;
+    gap: 12px;
+    padding: 14px 20px 4px;
+  }
+  .app-window[data-scheme="arc"] .arc-bento-strip { display: grid; }
+  .bento-kpi {
+    padding: 12px 14px;
+    border-radius: 13px;
+    background: #ffffff;
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-card);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .bento-kpi .k { font-size: 11px; color: var(--text-3); }
+  .bento-kpi .v { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; }
+  .bento-kpi .sub { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+
+  /* =========================================================================
+     主内容区域 + 详情区（Linear 常驻分栏 vs 其余 3 套右侧抽屉）
+  ========================================================================= */
+  .workspace-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+  }
+  .main-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 16px 22px 14px;
+    gap: 14px;
+    overflow: hidden;
+  }
+  .app-window[data-scheme="arc"] .main-pane { padding: 12px 20px 14px; }
+
+  /* 顶部页面标题行 + 快捷指标 */
+  .page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex: none;
+  }
+  .app-window[data-scheme="arc"] .page-head { display: none; }
+  .head-left h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+  .head-left p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-3); }
+
+  .head-metrics {
+    display: flex; align-items: center; gap: 8px; flex: none;
+  }
+  .metric-chip {
+    padding: 6px 10px; border-radius: 10px;
+    background: var(--bg-card); border: 1px solid var(--line);
+    display: inline-flex; align-items: baseline; gap: 6px;
+    white-space: nowrap; flex: none;
+    box-shadow: var(--shadow-card);
+  }
+  .metric-chip span { font-size: 11px; color: var(--text-3); }
+  .metric-chip strong { font-size: 13px; font-weight: 600; }
+
+  /* ---------- 新建任务输入舱（含剪贴板快贴 / 样例 / 拖入提示 / 解析预览卡） ---------- */
+  .composer {
+    flex: none;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--bg-card);
+    box-shadow: var(--shadow-card);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-card);
+  }
+  .composer-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px 8px 14px;
+  }
+  .composer-ico { color: var(--accent); display: grid; place-items: center; flex: none; }
+  .composer-input {
+    flex: 1; min-width: 0; border: none; background: transparent;
+    font-size: 13.5px; outline: none; padding: 4px 0;
+  }
+  .composer-input::placeholder { color: var(--text-3); }
+  .composer-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+  .ghost-chip {
+    height: 28px; padding: 0 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: transparent;
+    color: var(--text-2); font-size: 11.5px;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.14s ease;
+  }
+  .ghost-chip:hover { border-color: var(--line-strong); color: var(--text); background: var(--line); }
+
+  .primary-btn {
+    height: 32px; padding: 0 14px; border-radius: 8px; border: none;
+    background: var(--btn-bg); color: var(--btn-fg);
+    font-size: 12.5px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: transform 0.12s ease, opacity 0.15s ease;
+  }
+  .primary-btn:hover { opacity: 0.92; }
+  .primary-btn:active { transform: translateY(1px); }
+
+  .composer-samples {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 0 14px 9px; font-size: 11.5px; color: var(--text-3);
+  }
+  .sample-pill {
+    padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--bg-input); color: var(--text-2); font-size: 11px;
+    transition: all 0.14s ease;
+  }
+  .sample-pill:hover { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+
+  /* 解析预览票据 */
+  .probe-preview {
+    border-top: 1px solid var(--line);
+    padding: 12px 14px;
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--bg-input);
+    border-radius: 0 0 14px 14px;
+  }
+  .probe-preview.open { display: flex; }
+  .probe-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .probe-name { font-size: 13.5px; font-weight: 600; }
+  .probe-meta { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+  .probe-mirrors { display: flex; gap: 8px; flex-wrap: wrap; }
+  .mirror-tag {
+    font-size: 11px; padding: 4px 8px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--bg-card);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .mirror-tag b { color: var(--ok); }
+
+  /* ---------- 队列增强工具栏：搜索 + 类型筛选 + 排序 + 一键批量操作 ---------- */
+  .queue-toolbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .search-box {
+    flex: 1; min-width: 180px; max-width: 280px;
+    height: 32px; padding: 0 10px; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--bg-card);
+    display: flex; align-items: center; gap: 7px;
+  }
+  .search-box:focus-within { border-color: var(--accent); }
+  .search-box input {
+    flex: 1; min-width: 0; border: none; background: transparent;
+    font-size: 12.5px; outline: none;
+  }
+  .search-box kbd {
+    font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    border: 1px solid var(--line); color: var(--text-3);
+  }
+
+  .kind-pills {
+    display: inline-flex; padding: 2px; border-radius: 9px;
+    background: var(--bg-input); border: 1px solid var(--line); gap: 2px;
+  }
+  .kind-pill {
+    height: 26px; padding: 0 9px; border-radius: 7px; border: none;
+    background: transparent; color: var(--text-2); font-size: 11.5px;
+    transition: all 0.14s ease;
+  }
+  .kind-pill:hover { color: var(--text); }
+  .kind-pill.active {
+    background: var(--bg-card); color: var(--text); font-weight: 600;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.12);
+  }
+
+  .sort-select {
+    height: 32px; padding: 0 10px; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--bg-card);
+    color: var(--text-2); font-size: 12px; outline: none; cursor: pointer;
+  }
+  .sort-select option { background: #171a24; color: #f3f5fa; }
+  .app-window[data-scheme="sequoia"] .sort-select option,
+  .app-window[data-scheme="arc"] .sort-select option { background: #ffffff; color: #161826; }
+
+  .batch-group {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .batch-btn {
+    height: 30px; padding: 0 9px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg-card);
+    color: var(--text-2); font-size: 11.5px;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.14s ease;
+  }
+  .batch-btn:hover { border-color: var(--line-strong); color: var(--text); background: var(--bg-hover); }
+
+  /* =========================================================================
+     任务展示区 —— 根据 4 套方案呈现完全不同的任务结构！
+     - Linear: 高密度精炼列表行（配合常驻右侧分栏）
+     - Sequoia: 柔和玻璃分层卡片行
+     - Arc: 2 列 Bento 视觉卡片网格
+     - Raycast: 高效率结构化数据宽表
+  ========================================================================= */
+  .task-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  /* 默认列表容器（Linear / Sequoia） */
+  .tasks-container {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  /* Arc 双列 Bento 卡片网格 */
+  .app-window[data-scheme="arc"] .tasks-container {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  /* Raycast 数据宽表容器 */
+  .app-window[data-scheme="raycast"] .tasks-container {
+    gap: 0;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg-card);
+    overflow: hidden;
+  }
+
+  /* Raycast 专属表头 */
+  .table-header {
+    display: none;
+    grid-template-columns: minmax(220px, 2.2fr) minmax(150px, 1.4fr) 125px 110px 96px;
+    gap: 12px;
+    padding: 9px 14px;
+    font-size: 11px; font-weight: 600; color: var(--text-3);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255,255,255,0.025);
+  }
+  .app-window[data-scheme="raycast"] .table-header { display: grid; }
+
+  /* 任务行 / 卡片通用 */
+  .task-item {
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--bg-card);
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    position: relative;
+  }
+  .task-item:hover {
+    background: var(--bg-hover);
+    border-color: var(--line-strong);
+  }
+  .task-item.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), 0 8px 22px -14px var(--accent);
+  }
+
+  /* Sequoia 玻璃行增强 */
+  .app-window[data-scheme="sequoia"] .task-item {
+    backdrop-filter: blur(18px);
+    box-shadow: var(--shadow-card);
+    padding: 13px 16px;
+    border-radius: 14px;
+  }
+
+  /* Arc Bento 视觉卡片结构 */
+  .app-window[data-scheme="arc"] .task-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 15px 16px;
+    border-radius: 15px;
+    box-shadow: var(--shadow-card);
+  }
+  .app-window[data-scheme="arc"] .task-item .task-main-head {
+    display: flex; align-items: flex-start; gap: 10px;
+  }
+  .app-window[data-scheme="arc"] .task-item .task-side {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-top: 8px; border-top: 1px solid var(--line);
+  }
+
+  /* Raycast 数据宽表行结构 */
+  .app-window[data-scheme="raycast"] .task-item {
+    border: none;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    padding: 10px 14px;
+    grid-template-columns: minmax(220px, 2.2fr) minmax(150px, 1.4fr) 125px 110px 96px;
+    gap: 12px;
+  }
+  .app-window[data-scheme="raycast"] .task-item:last-child { border-bottom: none; }
+  .app-window[data-scheme="raycast"] .task-item:hover { background: var(--bg-hover); }
+  .app-window[data-scheme="raycast"] .task-item.selected {
+    box-shadow: inset 3px 0 0 var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .kind-icon-box {
+    width: 34px; height: 34px; border-radius: 10px;
+    display: grid; place-items: center; flex: none;
+    background: var(--bg-input); border: 1px solid var(--line);
+    color: var(--text-2);
+  }
+  .task-item[data-status="downloading"] .kind-icon-box { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  .task-item[data-status="done"] .kind-icon-box { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  .task-item[data-status="error"] .kind-icon-box { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
+
+  .t-body { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .t-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .t-name {
+    font-size: 13.5px; font-weight: 600;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .badge {
+    flex: none; font-size: 10.5px; font-weight: 600; padding: 1.5px 7px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .badge.active { background: var(--accent-soft); color: var(--accent-ink); }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.bad { background: var(--bad-soft); color: var(--bad); }
+  .badge.neutral { background: var(--line); color: var(--text-2); }
+
+  .t-meta {
+    font-size: 11.5px; color: var(--text-2);
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .t-meta .sep { opacity: 0.35; }
+  .t-err { font-size: 11.5px; color: var(--bad); margin: 0; }
+
+  /* 迷你分段进度条（同时反映多段下载状态） */
+  .seg-bar-mini {
+    height: 6px; border-radius: 99px; background: transparent;
+    overflow: hidden; display: flex; gap: 2px;
+  }
+  .seg-bar-mini .seg-chunk {
+    flex: 1; height: 100%; background: var(--line); border-radius: 99px; overflow: hidden; display: block;
+  }
+  .seg-bar-mini .seg-fill {
+    display: block; height: 100%; background: var(--accent); border-radius: 99px;
+    transition: width 0.35s ease;
+  }
+  .task-item[data-status="done"] .seg-fill,
+  .insp-hero[data-status="done"] .seg-fill { background: var(--ok); }
+  .task-item[data-status="error"] .seg-fill,
+  .insp-hero[data-status="error"] .seg-fill { background: var(--bad); }
+  .task-item[data-status="paused"] .seg-fill,
+  .insp-hero[data-status="paused"] .seg-fill { background: var(--text-3); }
+
+  .task-side { display: flex; align-items: center; gap: 10px; flex: none; }
+  .pct-num { font-size: 13px; font-weight: 650; min-width: 44px; text-align: right; }
+  .row-acts { display: flex; align-items: center; gap: 4px; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px;
+    border: 1px solid var(--line); background: transparent; color: var(--text-2);
+    display: grid; place-items: center; transition: all 0.14s ease;
+  }
+  .icon-btn:hover { border-color: var(--line-strong); color: var(--text); background: var(--line); }
+  .icon-btn.danger:hover { border-color: var(--bad); color: var(--bad); background: var(--bad-soft); }
+
+  /* =========================================================================
+     右侧任务详情检查器
+     - Linear: 宽屏常驻停靠式右侧工作栏（Split Master-Detail）
+     - Sequoia / Arc / Raycast: 点击任务后平滑滑出的玻璃抽屉
+  ========================================================================= */
+  .inspector {
+    flex: none;
+    width: 356px;
+    border-left: 1px solid var(--line);
+    background: var(--glass);
+    backdrop-filter: blur(28px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  }
+  /* 非 Linear 方案采用右侧浮动滑出抽屉 */
+  .app-window:not([data-scheme="linear"]) .inspector {
+    position: absolute;
+    top: 0; right: 0; bottom: 0;
+    z-index: 25;
+    box-shadow: -20px 0 50px -20px rgba(0, 0, 0, 0.45);
+    transform: translateX(100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .app-window:not([data-scheme="linear"]) .inspector.open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .insp-head {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: flex-start; gap: 10px;
+  }
+  .insp-head h2 {
+    margin: 0; font-size: 14px; font-weight: 650; line-height: 1.35;
+    word-break: break-all;
+  }
+  .insp-scroll {
+    flex: 1; overflow-y: auto; padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .insp-hero {
+    padding: 14px; border-radius: 12px;
+    background: var(--bg-card); border: 1px solid var(--line);
+    box-shadow: var(--shadow-card);
+  }
+  .insp-big-pct { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; }
+  .insp-big-pct small { font-size: 13px; color: var(--text-3); margin-left: 2px; }
+  .insp-hero-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+  .insp-sec-title {
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--text-3); margin: 0 0 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  /* 32 分段可视化热力矩阵 */
+  .seg-grid {
+    display: grid;
+    grid-template-columns: repeat(16, 1fr);
+    gap: 3px;
+  }
+  .seg-cell {
+    height: 16px; border-radius: 3px;
+    background: var(--line);
+    position: relative; overflow: hidden;
+  }
+  .seg-cell i {
+    position: absolute; left: 0; bottom: 0; right: 0;
+    background: var(--accent);
+    transition: height 0.3s ease;
+  }
+  .seg-cell.done i { background: var(--ok); }
+
+  .mirror-list { display: flex; flex-direction: column; gap: 6px; }
+  .mirror-row {
+    padding: 7px 10px; border-radius: 9px;
+    background: var(--bg-card); border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px;
+  }
+  .mirror-row .host { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+  .mirror-row .spd { color: var(--ok); font-weight: 600; }
+
+  .kv-list { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+  .kv-item { display: flex; justify-content: space-between; gap: 10px; }
+  .kv-item span { color: var(--text-3); flex: none; }
+  .kv-item strong { font-weight: 500; text-align: right; word-break: break-all; }
+
+  .limit-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+  .limit-pill {
+    height: 26px; padding: 0 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--bg-card);
+    color: var(--text-2); font-size: 11.5px;
+  }
+  .limit-pill.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+  .insp-foot {
+    padding: 12px 16px; border-top: 1px solid var(--line);
+    display: flex; gap: 8px;
+  }
+  .insp-foot button { flex: 1; justify-content: center; }
+
+  /* =========================================================================
+     弹窗：快捷限速菜单 / 右键菜单 / 方案对比说明 / RSS 视图 / 设置弹窗
+  ========================================================================= */
+  .popover {
+    position: absolute;
+    top: 44px; right: 108px;
+    width: 230px;
+    padding: 12px;
+    border-radius: 13px;
+    border: 1px solid var(--line-strong);
+    background: var(--bg-elev);
+    backdrop-filter: blur(24px);
+    box-shadow: 0 20px 50px -15px rgba(0, 0, 0, 0.55);
+    z-index: 40;
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .popover.open { display: flex; }
+
+  .ctx-menu {
+    position: fixed;
+    width: 196px;
+    padding: 6px;
+    border-radius: 11px;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(20, 23, 33, 0.94);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 20px 50px -12px rgba(0,0,0,0.7);
+    z-index: 90;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    color: #eef0f6;
+  }
+  .ctx-menu.open { display: flex; }
+  .ctx-item {
+    height: 31px; padding: 0 10px; border-radius: 7px; border: none;
+    background: transparent; color: inherit; font-size: 12.5px;
+    display: flex; align-items: center; gap: 8px; text-align: left;
+  }
+  .ctx-item:hover { background: rgba(110,123,242,0.22); }
+  .ctx-item.danger:hover { background: rgba(248,113,113,0.2); color: #fca5a5; }
+  .ctx-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 6px; }
+
+  /* RSS 视图 */
+  .rss-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .rss-card {
+    padding: 16px; border-radius: 14px;
+    background: var(--bg-card); border: 1px solid var(--line);
+    box-shadow: var(--shadow-card);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+
+  /* 方案对比弹窗 */
+  .modal-mask {
+    position: fixed; inset: 0; z-index: 100;
+    background: rgba(6, 8, 14, 0.68);
+    backdrop-filter: blur(8px);
+    display: none; place-items: center; padding: 24px;
+  }
+  .modal-mask.open { display: grid; }
+  .compare-modal {
+    width: 100%; max-width: 980px; max-height: 86vh; overflow-y: auto;
+    border-radius: 18px; padding: 24px;
+    background: #12151f; color: #eef1f8;
+    border: 1px solid rgba(255,255,255,0.12);
+    box-shadow: 0 36px 90px -20px rgba(0,0,0,0.85);
+  }
+  .compare-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+    margin-top: 16px;
+  }
+  .compare-card {
+    padding: 16px; border-radius: 14px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.09);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .compare-card.current { border-color: #6e7bf2; background: rgba(110,123,242,0.09); }
+  .compare-card h3 { margin: 0; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+  .compare-card p { margin: 0; font-size: 12.5px; color: #9ca4ba; line-height: 1.55; }
+  .compare-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .compare-tags span {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    background: rgba(255,255,255,0.07); color: #cbd2e6;
+  }
+
+  /* Toast */
+  .toast-stack {
+    position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+    z-index: 120; display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+  }
+  .toast {
+    padding: 8px 14px; border-radius: 10px;
+    background: rgba(18, 21, 30, 0.94); color: #f4f6fc;
+    border: 1px solid rgba(255,255,255,0.14);
+    font-size: 12.5px; box-shadow: 0 12px 30px -8px rgba(0,0,0,0.6);
+    animation: pop 0.18s ease;
+  }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  /* 滚动条 */
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-thumb { background: rgba(128,136,160,0.28); border-radius: 99px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  @media (max-width: 1120px) {
+    .app-window[data-scheme="linear"] .inspector {
+      position: absolute; top: 0; right: 0; bottom: 0; z-index: 25;
+      transform: translateX(100%); opacity: 0; pointer-events: none;
+    }
+    .app-window[data-scheme="linear"] .inspector.open {
+      transform: translateX(0); opacity: 1; pointer-events: auto;
+    }
+    .app-window[data-scheme="arc"] .tasks-container { grid-template-columns: 1fr; }
+    .app-window[data-scheme="arc"] .arc-bento-strip { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<!-- 顶部方案评审切换条 -->
+<header class="studio-bar">
+  <div class="studio-brand">
+    <span class="studio-dot"></span>
+    <strong>Ferry UI 工坊</strong>
+  </div>
+
+  <div class="scheme-tabs" id="schemeTabs">
+    <button class="scheme-tab active" data-pick="linear" type="button">
+      <span class="scheme-swatch" style="background:linear-gradient(135deg,#0b0d12,#6e7bf2)"></span>
+      <span>方案 A · Linear 曜石指挥台</span>
+      <kbd>1</kbd>
+    </button>
+    <button class="scheme-tab" data-pick="sequoia" type="button">
+      <span class="scheme-swatch" style="background:linear-gradient(135deg,#eef5ff,#0071e3)"></span>
+      <span>方案 B · macOS 霜璃通透三栏</span>
+      <kbd>2</kbd>
+    </button>
+    <button class="scheme-tab" data-pick="arc" type="button">
+      <span class="scheme-swatch" style="background:linear-gradient(135deg,#d8e4ff,#f1dffa,#5b5ce6)"></span>
+      <span>方案 C · Arc 极光顶栏卡片流</span>
+      <kbd>3</kbd>
+    </button>
+    <button class="scheme-tab" data-pick="raycast" type="button">
+      <span class="scheme-swatch" style="background:linear-gradient(135deg,#171922,#ff6363)"></span>
+      <span>方案 D · Raycast 雾碳图标轨宽表</span>
+      <kbd>4</kbd>
+    </button>
+  </div>
+
+  <div class="studio-actions">
+    <button class="studio-btn on" id="toggleSimBtn" type="button">
+      <span class="live-dot"></span>
+      <span>动态速率仿真</span>
+    </button>
+    <button class="studio-btn" id="openCompareBtn" type="button">4 套方案对比</button>
+  </div>
+</header>
+
+<!-- 桌面软件预览舞台 -->
+<div class="canvas-stage" id="canvasStage" data-scheme="linear">
+  <div class="app-window" id="appWindow" data-scheme="linear">
+
+    <!-- 原生无边框标题栏 -->
+    <header class="titlebar">
+      <div class="tb-brand">
+        <span class="tb-logo">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+        </span>
+        <span class="tb-name">Ferry</span>
+        <span class="tb-tag mono" id="schemeTag">LINEAR OBSIDIAN</span>
+      </div>
+
+      <div class="tb-spacer"></div>
+
+      <!-- 顶部快捷限速胶囊 -->
+      <button class="tb-pill mono" id="speedLimitPill" type="button" title="快捷限速设置">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+        <span id="speedLimitLabel">不限速</span>
+      </button>
+
+      <!-- SSE 实时状态 -->
+      <span class="tb-pill mono"><i class="dot"></i><span id="tbLiveSpeed">24.8 MB/s</span></span>
+
+      <!-- 窗口控制按钮 -->
+      <div class="win-ctrls">
+        <button class="win-btn" type="button" title="最小化">
+          <svg width="11" height="11" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.4"/></svg>
+        </button>
+        <button class="win-btn" type="button" title="最大化">
+          <svg width="11" height="11" viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <button class="win-btn close" type="button" title="关闭">
+          <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <!-- 快捷限速弹层 -->
+      <div class="popover" id="speedPopover">
+        <div style="font-size:12px;font-weight:600;display:flex;justify-content:space-between;align-items:center;">
+          <span>全局限速</span>
+          <span class="mono" style="font-size:11px;color:var(--text-3)">即时生效</span>
+        </div>
+        <div class="limit-pills" id="globalLimitPills">
+          <button class="limit-pill active" data-limit="0" type="button">不限速</button>
+          <button class="limit-pill" data-limit="512" type="button">512 KB/s</button>
+          <button class="limit-pill" data-limit="2048" type="button">2 MB/s</button>
+          <button class="limit-pill" data-limit="5120" type="button">5 MB/s</button>
+          <button class="limit-pill" data-limit="10240" type="button">10 MB/s</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主工作区壳 -->
+    <div class="app-shell">
+
+      <!-- 方案 C (Arc) 专属顶部导航栏 -->
+      <div class="arc-topbar">
+        <div class="arc-nav-pills" id="arcNavPills"></div>
+        <div style="flex:1"></div>
+        <button class="ghost-chip" id="arcRssBtn" type="button">RSS 订阅 (2)</button>
+        <button class="ghost-chip" id="arcSettingsBtn" type="button">偏好设置</button>
+      </div>
+
+      <!-- 方案 C (Arc) 专属顶部 Bento 遥测卡条 -->
+      <div class="arc-bento-strip">
+        <div class="bento-kpi">
+          <div>
+            <div class="k">实时总吞吐</div>
+            <div class="v mono" id="arcSpeedVal">24.8 MB/s</div>
+            <div class="sub">多连接 + 3 镜像并行</div>
+          </div>
+          <svg class="spark-svg" id="arcSparkSvg" style="width:130px;height:42px" viewBox="0 0 130 42"></svg>
+        </div>
+        <div class="bento-kpi">
+          <div>
+            <div class="k">活跃队列</div>
+            <div class="v mono" id="arcActiveVal">2 / 6</div>
+            <div class="sub">并发上限 3 · 16 连接</div>
+          </div>
+        </div>
+        <div class="bento-kpi">
+          <div>
+            <div class="k">已完成归档</div>
+            <div class="v mono" id="arcDoneVal">2 项</div>
+            <div class="sub">全部通过 SHA-256 校验</div>
+          </div>
+        </div>
+        <div class="bento-kpi">
+          <div>
+            <div class="k">存储余量 (D:\Ferry下载)</div>
+            <div class="v mono">428 GB</div>
+            <div class="sub">动态监测 · 空间充裕</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 左侧导航栏（方案 A/B 经典侧栏，方案 D 极窄图标轨，方案 C 隐藏） -->
+      <aside class="sidebar">
+        <div>
+          <div class="nav-group-label">任务队列</div>
+          <nav class="nav-list" id="sideNavList"></nav>
+        </div>
+
+        <div>
+          <div class="nav-group-label">自动化</div>
+          <nav class="nav-list">
+            <button class="nav-item" id="sideRssBtn" type="button" title="RSS 订阅追新" data-badge="2">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5"/></svg>
+              <span class="nav-label">RSS 订阅</span>
+              <span class="count mono">2</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="side-spacer"></div>
+
+        <!-- 实时速率波形 + 磁盘余量卡片 -->
+        <div class="telemetry-card">
+          <div class="tele-head">
+            <span class="tele-title">吞吐率</span>
+            <span class="tele-speed mono" id="sideSpeedVal">24.8 MB/s</span>
+          </div>
+          <svg class="spark-svg" id="sideSparkSvg" viewBox="0 0 190 40"></svg>
+          <div class="disk-bar"><div class="disk-fill"></div></div>
+          <div class="disk-meta mono">
+            <span>D:\ 428 GB 可用</span>
+            <span style="color:var(--ok)">ONLINE</span>
+          </div>
+        </div>
+
+        <button class="settings-btn" id="sideSettingsBtn" type="button" title="偏好设置 (Ctrl+,)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>偏好设置</span>
+        </button>
+      </aside>
+
+      <!-- 主工作区 + 右侧检查器 -->
+      <div class="workspace-body">
+        <main class="main-pane">
+          <!-- 顶部标题 & 指标 -->
+          <div class="page-head">
+            <div class="head-left">
+              <h1 id="viewTitle">全部任务</h1>
+              <p id="viewSub">支持 HTTP 多源分段、HLS 流媒体、BT 磁力与视频站点提取 · 右键任务可呼出快捷菜单</p>
+            </div>
+            <div class="head-metrics">
+              <div class="metric-chip"><span>进行中</span><strong class="mono" id="mActive">2</strong></div>
+              <div class="metric-chip"><span>总速率</span><strong class="mono" id="mSpeed">24.8 MB/s</strong></div>
+              <div class="metric-chip"><span>磁盘余量</span><strong class="mono">428 GB</strong></div>
+            </div>
+          </div>
+
+          <!-- 任务视图 -->
+          <div id="tasksView" style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;">
+            <!-- URL 输入舱 -->
+            <section class="composer" id="composerBox">
+              <div class="composer-row">
+                <span class="composer-ico">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                </span>
+                <input
+                  id="urlInput"
+                  class="composer-input"
+                  placeholder="粘贴直链 / m3u8 / 磁力链接 / 视频网址，或拖入 .txt 链接清单，回车解析…"
+                  autocomplete="off"
+                />
+                <div class="composer-tools">
+                  <button class="ghost-chip" id="pasteDemoBtn" type="button" title="模拟从剪贴板读取链接">剪贴板快贴</button>
+                  <button class="primary-btn" id="probeBtn" type="button">解析链接</button>
+                </div>
+              </div>
+              <div class="composer-samples">
+                <span>快捷体验：</span>
+                <button class="sample-pill" data-sample="http" type="button">Ubuntu ISO (多源直链)</button>
+                <button class="sample-pill" data-sample="hls" type="button">4K 纪录片 (HLS m3u8)</button>
+                <button class="sample-pill" data-sample="torrent" type="button">Blender 开源动画 (磁力)</button>
+              </div>
+              <div class="probe-preview" id="probePreview">
+                <div class="probe-top">
+                  <div>
+                    <div class="probe-name" id="probeName">ubuntu-24.04.2-desktop-amd64.iso</div>
+                    <div class="probe-meta mono" id="probeMeta">5.82 GB · 支持 32 分段 · 3 个高速镜像可用</div>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="mono" style="font-size:11.5px;color:var(--text-3)">16 连接</span>
+                    <button class="ghost-chip" id="cancelProbeBtn" type="button">取消</button>
+                    <button class="primary-btn" id="startTaskBtn" type="button">立即开始下载</button>
+                  </div>
+                </div>
+                <div class="probe-mirrors mono" id="probeMirrors">
+                  <span class="mirror-tag">mirrors.tuna.tsinghua.edu.cn <b>18.4 MB/s</b></span>
+                  <span class="mirror-tag">mirrors.ustc.edu.cn <b>14.1 MB/s</b></span>
+                  <span class="mirror-tag">releases.ubuntu.com <b>6.2 MB/s</b></span>
+                </div>
+              </div>
+            </section>
+
+            <!-- 队列增强工具栏：搜索 + 类型 + 排序 + 批量控制 -->
+            <div class="queue-toolbar">
+              <div class="search-box">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-3)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="searchInput" placeholder="搜索文件名或链接…" />
+                <kbd class="mono">⌘K</kbd>
+              </div>
+
+              <div class="kind-pills" id="kindPills">
+                <button class="kind-pill active" data-kind="all" type="button">全部</button>
+                <button class="kind-pill" data-kind="http" type="button">直链</button>
+                <button class="kind-pill" data-kind="hls" type="button">HLS</button>
+                <button class="kind-pill" data-kind="torrent" type="button">BT</button>
+                <button class="kind-pill" data-kind="video" type="button">视频</button>
+              </div>
+
+              <select class="sort-select" id="sortSelect" title="排序方式">
+                <option value="newest">按最新创建</option>
+                <option value="speed">按实时速率</option>
+                <option value="progress">按完成进度</option>
+                <option value="size">按文件体积</option>
+                <option value="name">按文件名 A-Z</option>
+              </select>
+
+              <div class="batch-group">
+                <button class="batch-btn" id="pauseAllBtn" type="button">全部暂停</button>
+                <button class="batch-btn" id="resumeAllBtn" type="button">全部继续</button>
+                <button class="batch-btn" id="retryFailedBtn" type="button">重试失败</button>
+                <button class="batch-btn" id="clearDoneBtn" type="button">清理已完成</button>
+              </div>
+            </div>
+
+            <!-- 任务列表 / Bento 卡片 / 数据宽表 -->
+            <div class="task-scroll">
+              <div class="tasks-container" id="tasksContainer"></div>
+            </div>
+          </div>
+
+          <!-- RSS 订阅视图 -->
+          <div id="rssView" style="display:none;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12.5px;color:var(--text-2)">定时拉取 RSS / Atom 源，命中关键词自动建任务并去重</span>
+              <button class="primary-btn" type="button" onclick="toast('已触发全量订阅源检查：发现 0 个新条目')">全部立即检查</button>
+            </div>
+            <div class="rss-grid">
+              <article class="rss-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>开源镜像发布源 · Ubuntu / Debian</strong>
+                  <span class="badge ok">已启用 · 每 30 分钟</span>
+                </div>
+                <div class="mono" style="font-size:11.5px;color:var(--text-3)">https://releases.ubuntu.com/rss.xml</div>
+                <div style="font-size:12px;color:var(--text-2)">关键词：<code class="mono">LTS, amd64</code> · 保存至 <code class="mono">D:\Ferry下载\ISO</code></div>
+                <div style="display:flex;gap:8px;margin-top:4px;">
+                  <button class="ghost-chip" type="button" onclick="toast('已检查 Ubuntu 发布源：暂无新版本')">立即检查</button>
+                  <button class="ghost-chip" type="button" onclick="toast('已切换订阅状态')">暂停轮询</button>
+                </div>
+              </article>
+              <article class="rss-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>Blender Studio 4K 开源短片</strong>
+                  <span class="badge ok">已启用 · 每 60 分钟</span>
+                </div>
+                <div class="mono" style="font-size:11.5px;color:var(--text-3)">https://studio.blender.org/feeds/movies.atom</div>
+                <div style="font-size:12px;color:var(--text-2)">关键词：<code class="mono">4K, ProRes</code> · 保存至 <code class="mono">D:\Ferry下载\Videos</code></div>
+                <div style="display:flex;gap:8px;margin-top:4px;">
+                  <button class="ghost-chip" type="button" onclick="toast('已检查 Blender Studio：暂无新条目')">立即检查</button>
+                  <button class="ghost-chip" type="button" onclick="toast('已切换订阅状态')">暂停轮询</button>
+                </div>
+              </article>
+            </div>
+          </div>
+        </main>
+
+        <!-- 右侧详情检查器（Linear 常驻停靠，其余方案平滑抽屉） -->
+        <aside class="inspector open" id="inspector">
+          <div class="insp-head">
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;" id="inspBadges"></div>
+              <h2 id="inspTitle">选择左侧任务查看详情</h2>
+            </div>
+            <button class="icon-btn" id="closeInspBtn" type="button" title="收起详情">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <div class="insp-scroll" id="inspBody"></div>
+
+          <div class="insp-foot" id="inspFoot"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 右键快捷菜单 -->
+<div class="ctx-menu" id="ctxMenu">
+  <button class="ctx-item" data-act="toggle" type="button">暂停 / 继续任务</button>
+  <button class="ctx-item" data-act="inspect" type="button">打开详情检查器</button>
+  <button class="ctx-item" data-act="reprobe" type="button">重新探测来源与镜像</button>
+  <button class="ctx-item" data-act="copy" type="button">复制下载链接</button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item danger" data-act="remove" type="button">移除任务记录</button>
+</div>
+
+<!-- 4 套方案横向对比弹层 -->
+<div class="modal-mask" id="compareMask">
+  <div class="compare-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <h2 style="margin:0;font-size:19px;">4 套现代桌面 UI 与布局方案对比</h2>
+        <p style="margin:4px 0 0;font-size:12.5px;color:#939bb3;">点击任意卡片可立即切换体验；确认后可将您最满意的一套（或支持多套实时切换）直接落入 Vue 3 项目。</p>
+      </div>
+      <button class="studio-btn" id="closeCompareBtn" type="button">关闭 (Esc)</button>
+    </div>
+
+    <div class="compare-grid" id="compareGrid"></div>
+  </div>
+</div>
+
+<!-- Toast 容器 -->
+<div class="toast-stack" id="toastStack"></div>
+
+<script>
+(() => {
+  const SCHEMES = {
+    linear: {
+      name: "方案 A · Linear 曜石指挥台",
+      tag: "LINEAR OBSIDIAN · SPLIT COMMAND",
+      desc: "灵感源自 Linear / Vercel：深邃曜石底色、1px 极细线框与电光靛紫信号色。采用「左侧工作栏 + 列表 + 右侧常驻检查器」三段指挥台布局，点选任务无需频繁开合弹窗，一眼看全 32 分段热力图与镜像速率。",
+      tags: ["深色极客风", "常驻双栏检查器", "高信息密度", "键鼠效率优先"],
+      bestFor: "适合重度下载用户、长时间驻留副屏或偏爱 Linear 暗色精密质感的用户。"
+    },
+    sequoia: {
+      name: "方案 B · macOS 霜璃通透三栏",
+      tag: "MACOS SEQUOIA · FROSTED GLASS",
+      desc: "灵感源自 macOS Sequoia 浅色毛玻璃：冰川珍珠渐变背景上悬浮 24px 高斯模糊半透明侧栏与分层白卡，宝石蓝主色克制通透。列表呼吸感充足，点击任务时右侧霜璃抽屉丝滑滑出。",
+      tags: ["浅色毛玻璃", "经典侧栏+抽屉", "Apple 原生通透感", "白天长时间护眼"],
+      bestFor: "适合喜欢清爽浅色桌面质感、兼顾美观与低视觉负担的日常主力使用。"
+    },
+    arc: {
+      name: "方案 C · Arc 极光顶栏卡片流",
+      tag: "ARC STUDIO · TOP-NAV BENTO",
+      desc: "灵感源自 Arc Browser 的极光画框设计：外层柔和极光边框托起圆角悬浮工作区，取消左侧边栏，改为「顶部胶囊导航 + 4 格实时 Bento 遥测条 + 双列视觉卡片网格」，空间利用率与视觉辨识度极高。",
+      tags: ["Arc 画框美学", "无侧栏顶导航", "双列 Bento 卡片", "大屏视觉表现力强"],
+      bestFor: "适合喜欢现代创意工具风格、同时任务数在 2–12 条、偏爱卡片式可视化浏览的用户。"
+    },
+    raycast: {
+      name: "方案 D · Raycast 雾碳图标轨宽表",
+      tag: "RAYCAST FROST · SLIM RAIL TABLE",
+      desc: "灵感源自 Raycast / Zed：烟熏雾碳半透明面板配顶部微高光边与珊瑚红信号色。极窄 64px 图标轨释放最大横向空间，主区采用「结构化数据宽表」，单屏可轻松纵览 15+ 条任务，配合键盘快捷键极速调度。",
+      tags: ["烟熏毛玻璃暗色", "64px 极窄图标轨", "高密度数据宽表", "多任务批量管理利器"],
+      bestFor: "适合经常一次挂几十条批量任务、追求极致横向空间与表格扫读效率的用户。"
+    }
+  };
+
+  const SAMPLES = {
+    http: {
+      url: "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04.2/ubuntu-24.04.2-desktop-amd64.iso",
+      filename: "ubuntu-24.04.2-desktop-amd64.iso",
+      kind: "http",
+      total: 5.82 * 1024 ** 3,
+      meta: "5.82 GB · 支持 32 分段 · 3 个高速镜像可用",
+      mirrors: [
+        { host: "mirrors.tuna.tsinghua.edu.cn", speed: 18.4 * 1024 ** 2 },
+        { host: "mirrors.ustc.edu.cn", speed: 14.1 * 1024 ** 2 },
+        { host: "releases.ubuntu.com", speed: 6.2 * 1024 ** 2 }
+      ]
+    },
+    hls: {
+      url: "https://cdn.example.org/cinema/earth-4k-hdr/master.m3u8",
+      filename: "Earth-4K-HDR-Documentary.mp4",
+      kind: "hls",
+      total: 2.34 * 1024 ** 3,
+      meta: "2.34 GB · 640 个 TS 分片 · AES-128 自动解密无损拼接",
+      mirrors: [{ host: "cdn-edge-hk.example.org (HLS Edge)", speed: 15.6 * 1024 ** 2 }]
+    },
+    torrent: {
+      url: "magnet:?xt=urn:btih:7A9D3F1C82E4B5610F88&dn=Blender-Charge-4K-OpenMovie",
+      filename: "Blender-Charge-4K-OpenMovie.mkv",
+      kind: "torrent",
+      total: 3.15 * 1024 ** 3,
+      meta: "3.15 GB · BT 磁力 · 预计 42 种子 / 118 连接可用",
+      mirrors: []
+    }
+  };
+
+  let state = {
+    scheme: "linear",
+    view: "tasks", // tasks | rss
+    filter: "all", // all | active | done | paused | error
+    kindFilter: "all",
+    search: "",
+    sort: "newest",
+    selectedId: "t1",
+    inspectorOpen: true,
+    globalLimitKbps: 0,
+    simRunning: true,
+    pendingSample: null,
+    ctxTaskId: null,
+    speedHistory: [12, 16, 19, 21, 18, 24, 26, 23, 25, 28, 24, 27, 26, 25, 29, 24, 23, 25],
+    tasks: [
+      {
+        id: "t1",
+        filename: "CUDA-Toolkit-12.8-Windows-x86_64.exe",
+        url: "https://developer.download.nvidia.com/compute/cuda/12.8.0/local_installers/cuda_12.8.0_windows.exe",
+        kind: "http",
+        status: "downloading",
+        total: 3.42 * 1024 ** 3,
+        downloaded: 2.18 * 1024 ** 3,
+        speed: 17.6 * 1024 ** 2,
+        connections: 16,
+        speedLimit: null,
+        directory: "D:\\Ferry下载\\DevTools",
+        checksum: "SHA-256",
+        mirrors: [
+          { host: "developer.download.nvidia.com", speed: 9.8 * 1024 ** 2 },
+          { host: "cn-mirror.nvidia-cdn.net", speed: 5.1 * 1024 ** 2 },
+          { host: "edge-jp.nvidia-cdn.net", speed: 2.7 * 1024 ** 2 }
+        ],
+        segments: Array.from({ length: 32 }, (_, i) => i < 18 ? 100 : Math.min(96, 20 + ((i * 23) % 72))),
+        createdAt: Date.now() - 1000 * 60 * 5
+      },
+      {
+        id: "t2",
+        filename: "WWDC26-Keynote-4K-HDR-Stream.mp4",
+        url: "https://events-delivery.apple.com/wwdc26/master_4k.m3u8",
+        kind: "hls",
+        status: "downloading",
+        total: 1.86 * 1024 ** 3,
+        downloaded: 0.72 * 1024 ** 3,
+        speed: 7.2 * 1024 ** 2,
+        connections: 12,
+        speedLimit: null,
+        directory: "D:\\Ferry下载\\Videos",
+        checksum: "无损拼接",
+        mirrors: [{ host: "events-delivery.apple.com (m3u8)", speed: 7.2 * 1024 ** 2 }],
+        segments: Array.from({ length: 32 }, (_, i) => i < 11 ? 100 : i < 17 ? 45 + (i * 7) % 45 : 0),
+        createdAt: Date.now() - 1000 * 60 * 14
+      },
+      {
+        id: "t3",
+        filename: "ArchLinux-2026.12-x86_64.iso",
+        url: "magnet:?xt=urn:btih:88A1B4C92E11&dn=archlinux-2026.12-x86_64.iso",
+        kind: "torrent",
+        status: "paused",
+        total: 1.12 * 1024 ** 3,
+        downloaded: 0.64 * 1024 ** 3,
+        speed: 0,
+        connections: 8,
+        seeds: 64,
+        peers: 142,
+        speedLimit: 2048,
+        directory: "D:\\Ferry下载\\ISO",
+        checksum: "BT 分片校验",
+        mirrors: [],
+        segments: Array.from({ length: 32 }, (_, i) => i < 18 ? 100 : 0),
+        createdAt: Date.now() - 1000 * 60 * 35
+      },
+      {
+        id: "t4",
+        filename: "Bilibili-深度解析现代浏览器渲染引擎-4K60.mp4",
+        url: "https://www.bilibili.com/video/BV1FerryDemo4K60",
+        kind: "video",
+        status: "done",
+        total: 648 * 1024 ** 2,
+        downloaded: 648 * 1024 ** 2,
+        speed: 0,
+        connections: 8,
+        speedLimit: null,
+        directory: "D:\\Ferry下载\\Videos",
+        checksum: "SHA-256 已通过",
+        mirrors: [],
+        segments: Array.from({ length: 32 }, () => 100),
+        createdAt: Date.now() - 1000 * 60 * 90
+      },
+      {
+        id: "t5",
+        filename: "Qwen3-32B-Instruct-Q4_K_M.gguf",
+        url: "https://hf-mirror.com/Qwen/Qwen3-32B-GGUF/resolve/main/qwen3-32b-q4_k_m.gguf",
+        kind: "http",
+        status: "error",
+        error: "HTTP 503 上游镜像临时过载（已保留 11.2 GB 断点切片，可直接重试或重新探测）",
+        total: 19.4 * 1024 ** 3,
+        downloaded: 11.2 * 1024 ** 3,
+        speed: 0,
+        connections: 16,
+        speedLimit: null,
+        directory: "D:\\Ferry下载\\Models",
+        checksum: "SHA-256",
+        mirrors: [{ host: "hf-mirror.com", speed: 0 }],
+        segments: Array.from({ length: 32 }, (_, i) => i < 18 ? 100 : i === 18 ? 48 : 0),
+        createdAt: Date.now() - 1000 * 60 * 140
+      },
+      {
+        id: "t6",
+        filename: "VSCode-win32-x64-1.98.2-Archive.zip",
+        url: "https://update.code.visualstudio.com/1.98.2/win32-x64-archive/stable",
+        kind: "http",
+        status: "done",
+        total: 142 * 1024 ** 2,
+        downloaded: 142 * 1024 ** 2,
+        speed: 0,
+        connections: 8,
+        speedLimit: null,
+        directory: "D:\\Ferry下载\\DevTools",
+        checksum: "SHA-256 已通过",
+        mirrors: [],
+        segments: Array.from({ length: 32 }, () => 100),
+        createdAt: Date.now() - 1000 * 60 * 220
+      }
+    ]
+  };
+
+  // 工具函数
+  function fmtBytes(b) {
+    if (!b || b <= 0) return "0 B";
+    const u = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0, v = b;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return `${v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)} ${u[i]}`;
+  }
+  function fmtSpeed(bps) {
+    if (!bps || bps <= 0) return "0 KB/s";
+    if (bps >= 1024 ** 2) return `${(bps / 1024 ** 2).toFixed(1)} MB/s`;
+    return `${Math.round(bps / 1024)} KB/s`;
+  }
+  function fmtEta(rem, spd) {
+    if (!spd || spd <= 0 || !rem) return "—";
+    const s = Math.ceil(rem / spd);
+    if (s < 60) return `${s}秒`;
+    if (s < 3600) return `${Math.floor(s / 60)}分${s % 60}秒`;
+    return `${Math.floor(s / 3600)}时${Math.floor((s % 3600) / 60)}分`;
+  }
+  function pct(t) {
+    if (t.status === "done") return 100;
+    if (!t.total) return 0;
+    return Math.min(99.9, (t.downloaded / t.total) * 100);
+  }
+  function statusInfo(s) {
+    return {
+      downloading: { label: "下载中", cls: "active" },
+      done: { label: "已完成", cls: "ok" },
+      paused: { label: "已暂停", cls: "neutral" },
+      error: { label: "失败", cls: "bad" },
+      queued: { label: "排队中", cls: "warn" }
+    }[s] || { label: s, cls: "neutral" };
+  }
+  function kindLabel(k) {
+    return { http: "直链", hls: "HLS", torrent: "BT", video: "视频" }[k] || k;
+  }
+  function kindSvg(k) {
+    if (k === "hls") return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3V9z" fill="currentColor" stroke="none"/></svg>`;
+    if (k === "torrent") return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4v7a6 6 0 0 0 12 0V4"/><path d="M4 7h4M16 7h4"/></svg>`;
+    if (k === "video") return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 6 3.5-6 3.5v-7z" fill="currentColor" stroke="none"/></svg>`;
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M5 20h14"/></svg>`;
+  }
+
+  window.toast = function(msg) {
+    const stack = document.getElementById("toastStack");
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = msg;
+    stack.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  };
+
+  function statsOf() {
+    const all = state.tasks;
+    const active = all.filter(t => t.status === "downloading");
+    const totalSpeed = active.reduce((s, t) => s + t.speed, 0);
+    return {
+      total: all.length,
+      active: active.length,
+      done: all.filter(t => t.status === "done").length,
+      paused: all.filter(t => t.status === "paused").length,
+      error: all.filter(t => t.status === "error").length,
+      speed: totalSpeed
+    };
+  }
+
+  function filteredTasks() {
+    let list = state.tasks.filter(t => {
+      if (state.filter === "active" && t.status !== "downloading") return false;
+      if (state.filter === "done" && t.status !== "done") return false;
+      if (state.filter === "paused" && t.status !== "paused") return false;
+      if (state.filter === "error" && t.status !== "error") return false;
+      if (state.kindFilter !== "all" && t.kind !== state.kindFilter) return false;
+      if (state.search) {
+        const q = state.search.toLowerCase();
+        if (!t.filename.toLowerCase().includes(q) && !t.url.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+    const s = state.sort;
+    list.sort((a, b) => {
+      if (s === "speed") return (b.speed || 0) - (a.speed || 0);
+      if (s === "progress") return pct(b) - pct(a);
+      if (s === "size") return (b.total || 0) - (a.total || 0);
+      if (s === "name") return a.filename.localeCompare(b.filename);
+      return b.createdAt - a.createdAt;
+    });
+    return list;
+  }
+
+  function renderSparkline(svgEl, w, h) {
+    const pts = state.speedHistory.slice(-20);
+    const max = Math.max(...pts, 5);
+    const coords = pts.map((v, i) => {
+      const x = (i / Math.max(pts.length - 1, 1)) * w;
+      const y = h - 4 - (v / max) * (h - 8);
+      return [x.toFixed(1), y.toFixed(1)];
+    });
+    const line = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c[0]},${c[1]}`).join(" ");
+    const area = `${line} L${w},${h} L0,${h} Z`;
+    const gid = `g_${svgEl.id}`;
+    svgEl.innerHTML = `
+      <defs>
+        <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.38"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      <path d="${area}" fill="url(#${gid})"/>
+      <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    `;
+  }
+
+  function renderNav() {
+    const st = statsOf();
+    const navItems = [
+      { key: "all", label: "全部任务", count: st.total, icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>` },
+      { key: "active", label: "下载中", count: st.active, icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v12m0 0-4-4m4 4 4-4M5 20h14"/></svg>` },
+      { key: "done", label: "已完成", count: st.done, icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 13 4 4L19 7"/></svg>` },
+      { key: "paused", label: "已暂停", count: st.paused, icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>` },
+      { key: "error", label: "失败", count: st.error, icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3.5v.5"/></svg>` }
+    ];
+
+    document.getElementById("sideNavList").innerHTML = navItems.map(n => `
+      <button class="nav-item ${state.view === "tasks" && state.filter === n.key ? "active" : ""}"
+        data-filter="${n.key}" data-badge="${n.key === "active" || n.key === "error" ? n.count : 0}" title="${n.label} (${n.count})" type="button">
+        ${n.icon}
+        <span class="nav-label">${n.label}</span>
+        <span class="count mono">${n.count}</span>
+      </button>
+    `).join("");
+
+    document.getElementById("arcNavPills").innerHTML = navItems.map(n => `
+      <button class="arc-pill ${state.view === "tasks" && state.filter === n.key ? "active" : ""}"
+        data-filter="${n.key}" type="button">${n.label} <b class="mono">${n.count}</b></button>
+    `).join("");
+
+    document.getElementById("sideRssBtn").classList.toggle("active", state.view === "rss");
+
+    // 标题
+    const titles = { all: "全部任务", active: "下载中", done: "已完成", paused: "已暂停", error: "失败任务" };
+    document.getElementById("viewTitle").textContent = state.view === "rss" ? "RSS 自动追新" : titles[state.filter];
+    document.getElementById("tasksView").style.display = state.view === "tasks" ? "flex" : "none";
+    document.getElementById("rssView").style.display = state.view === "rss" ? "flex" : "none";
+
+    // 指标
+    const spdStr = fmtSpeed(st.speed);
+    document.getElementById("tbLiveSpeed").textContent = spdStr;
+    document.getElementById("sideSpeedVal").textContent = spdStr;
+    document.getElementById("mSpeed").textContent = spdStr;
+    document.getElementById("mActive").textContent = st.active;
+    document.getElementById("arcSpeedVal").textContent = spdStr;
+    document.getElementById("arcActiveVal").textContent = `${st.active} / ${st.total}`;
+    document.getElementById("arcDoneVal").textContent = `${st.done} 项`;
+
+    renderSparkline(document.getElementById("sideSparkSvg"), 190, 40);
+    renderSparkline(document.getElementById("arcSparkSvg"), 130, 42);
+  }
+
+  function miniSegmentsHtml(t) {
+    // 聚合为 12 个视觉段用于行内快速扫读
+    const chunks = [];
+    for (let i = 0; i < 12; i++) {
+      const idx = Math.floor((i / 12) * t.segments.length);
+      const val = t.status === "done" ? 100 : (t.segments[idx] || 0);
+      chunks.push(`<span class="seg-chunk"><span class="seg-fill" style="width:${val}%"></span></span>`);
+    }
+    return `<div class="seg-bar-mini">${chunks.join("")}</div>`;
+  }
+
+  function renderTasks() {
+    const list = filteredTasks();
+    const container = document.getElementById("tasksContainer");
+    const isTable = state.scheme === "raycast";
+    const isCard = state.scheme === "arc";
+
+    if (!list.length) {
+      container.innerHTML = `<div style="padding:48px 20px;text-align:center;color:var(--text-3);grid-column:1/-1;">
+        <div style="font-size:15px;font-weight:600;color:var(--text-2);margin-bottom:4px;">当前筛选下没有匹配任务</div>
+        <div style="font-size:12.5px;">清空搜索关键词或点击上方“快捷体验”创建示例下载任务</div>
+      </div>`;
+      return;
+    }
+
+    const headHtml = isTable ? `
+      <div class="table-header">
+        <span>任务名称与类型</span>
+        <span>分段进度</span>
+        <span>速率 / 剩余</span>
+        <span>体积</span>
+        <span style="text-align:right">操作</span>
+      </div>` : "";
+
+    const rowsHtml = list.map(t => {
+      const si = statusInfo(t.status);
+      const p = pct(t);
+      const pTxt = t.status === "done" ? "100%" : `${p.toFixed(p >= 10 ? 0 : 1)}%`;
+      const isSelected = state.selectedId === t.id && (state.scheme === "linear" || state.inspectorOpen);
+      const actionBtn = t.status === "downloading"
+        ? `<button class="icon-btn" data-row-act="pause" data-id="${t.id}" title="暂停"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>`
+        : t.status !== "done"
+          ? `<button class="icon-btn" data-row-act="resume" data-id="${t.id}" title="${t.status === "error" ? "重试" : "继续"}"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="m7 5 12 7-12 7V5z"/></svg></button>`
+          : `<button class="icon-btn" data-row-act="open" data-id="${t.id}" title="打开所在目录"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></button>`;
+
+      const delBtn = `<button class="icon-btn danger" data-row-act="remove" data-id="${t.id}" title="移除任务"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg></button>`;
+
+      // 方案 D: 结构化数据宽表行
+      if (isTable) {
+        return `
+          <article class="task-item ${isSelected ? "selected" : ""}" data-id="${t.id}" data-status="${t.status}">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <span class="kind-icon-box" style="width:28px;height:28px;border-radius:8px;">${kindSvg(t.kind)}</span>
+              <div style="min-width:0;">
+                <div class="t-name" title="${t.filename}">${t.filename}</div>
+                <div style="display:flex;gap:5px;margin-top:2px;">
+                  <span class="badge ${si.cls}">${si.label}</span>
+                  <span class="badge neutral">${kindLabel(t.kind)}</span>
+                  ${t.speedLimit ? `<span class="badge warn mono">限 ${fmtSpeed(t.speedLimit * 1024)}</span>` : ""}
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:5px;">
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;" class="mono">
+                <span style="color:var(--text-2)">${t.connections} 线程</span>
+                <strong>${pTxt}</strong>
+              </div>
+              ${miniSegmentsHtml(t)}
+            </div>
+            <div class="mono" style="font-size:12px;">
+              <div>${t.status === "downloading" ? fmtSpeed(t.speed) : "—"}</div>
+              <div style="font-size:11px;color:var(--text-3)">${t.status === "downloading" ? fmtEta(t.total - t.downloaded, t.speed) : t.status === "done" ? "校验通过" : si.label}</div>
+            </div>
+            <div class="mono" style="font-size:11.5px;color:var(--text-2);">
+              <div>${fmtBytes(t.downloaded)}</div>
+              <div style="color:var(--text-3)">/ ${fmtBytes(t.total)}</div>
+            </div>
+            <div class="row-acts" style="justify-content:flex-end;">${actionBtn}${delBtn}</div>
+          </article>`;
+      }
+
+      // 方案 C: Arc 2 列 Bento 视觉卡片
+      if (isCard) {
+        return `
+          <article class="task-item ${isSelected ? "selected" : ""}" data-id="${t.id}" data-status="${t.status}">
+            <div class="task-main-head">
+              <span class="kind-icon-box">${kindSvg(t.kind)}</span>
+              <div class="t-body" style="flex:1;">
+                <div class="t-title-row">
+                  <span class="t-name" title="${t.filename}">${t.filename}</span>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <span class="badge ${si.cls}">${si.label}</span>
+                  <span class="badge neutral">${kindLabel(t.kind)}</span>
+                  ${t.mirrors?.length > 1 ? `<span class="badge neutral">${t.mirrors.length} 镜像</span>` : ""}
+                  ${t.speedLimit ? `<span class="badge warn mono">限速</span>` : ""}
+                </div>
+              </div>
+              <span class="pct-num mono">${pTxt}</span>
+            </div>
+            ${t.status === "error" && t.error ? `<p class="t-err">${t.error}</p>` : ""}
+            ${miniSegmentsHtml(t)}
+            <div class="task-side">
+              <div class="t-meta mono">
+                <span>${fmtBytes(t.downloaded)} / ${fmtBytes(t.total)}</span>
+                ${t.status === "downloading" ? `<span class="sep">·</span><strong style="color:var(--accent)">${fmtSpeed(t.speed)}</strong><span class="sep">·</span><span>${fmtEta(t.total - t.downloaded, t.speed)}</span>` : ""}
+              </div>
+              <div class="row-acts">${actionBtn}${delBtn}</div>
+            </div>
+          </article>`;
+      }
+
+      // 方案 A (Linear) & 方案 B (Sequoia): 精炼任务行
+      return `
+        <article class="task-item ${isSelected ? "selected" : ""}" data-id="${t.id}" data-status="${t.status}">
+          <span class="kind-icon-box">${kindSvg(t.kind)}</span>
+          <div class="t-body">
+            <div class="t-title-row">
+              <span class="t-name" title="${t.filename}">${t.filename}</span>
+              <span class="badge ${si.cls}">${si.label}</span>
+              <span class="badge neutral">${kindLabel(t.kind)}</span>
+              ${t.mirrors?.length > 1 ? `<span class="badge neutral mono">${t.mirrors.length} 源</span>` : ""}
+              ${t.speedLimit ? `<span class="badge warn mono">限 ${fmtSpeed(t.speedLimit * 1024)}</span>` : ""}
+            </div>
+            ${t.status === "error" && t.error ? `<p class="t-err">${t.error}</p>` : ""}
+            <div class="t-meta mono">
+              <span>${fmtBytes(t.downloaded)} / ${fmtBytes(t.total)}</span>
+              ${t.status === "downloading" ? `
+                <span class="sep">·</span>
+                <strong style="color:var(--text)">${fmtSpeed(t.speed)}</strong>
+                <span class="sep">·</span>
+                <span>剩余 ${fmtEta(t.total - t.downloaded, t.speed)}</span>
+                <span class="sep">·</span>
+                <span>${t.connections} 连接</span>
+              ` : t.kind === "torrent" ? `<span class="sep">·</span><span>种子 ${t.seeds} · 节点 ${t.peers}</span>` : `<span class="sep">·</span><span>${t.directory}</span>`}
+            </div>
+            ${miniSegmentsHtml(t)}
+          </div>
+          <div class="task-side">
+            <span class="pct-num mono">${pTxt}</span>
+            <div class="row-acts">${actionBtn}${delBtn}</div>
+          </div>
+        </article>`;
+    }).join("");
+
+    container.innerHTML = headHtml + rowsHtml;
+  }
+
+  function renderInspector() {
+    const insp = document.getElementById("inspector");
+    const task = state.tasks.find(t => t.id === state.selectedId) || state.tasks[0];
+    if (!task) {
+      insp.classList.remove("open");
+      return;
+    }
+    state.selectedId = task.id;
+    insp.classList.toggle("open", state.inspectorOpen);
+
+    const si = statusInfo(task.status);
+    const p = pct(task);
+    document.getElementById("inspBadges").innerHTML = `
+      <span class="badge ${si.cls}">${si.label}</span>
+      <span class="badge neutral">${kindLabel(task.kind)}</span>
+      <span class="badge neutral mono">${task.connections} 线程</span>
+    `;
+    document.getElementById("inspTitle").textContent = task.filename;
+
+    const segHtml = task.segments.map(v => {
+      const done = task.status === "done" || v >= 100;
+      const h = done ? 100 : v;
+      return `<span class="seg-cell ${done ? "done" : ""}" title="${h}%"><i style="height:${h}%"></i></span>`;
+    }).join("");
+
+    const mirrorsHtml = (task.mirrors && task.mirrors.length)
+      ? `<section>
+          <h3 class="insp-sec-title"><span>镜像源测速</span><span class="mono">${task.mirrors.length} 个源</span></h3>
+          <div class="mirror-list mono">
+            ${task.mirrors.map(m => `
+              <div class="mirror-row">
+                <span style="width:7px;height:7px;border-radius:50%;background:${m.speed > 0 ? "var(--ok)" : "var(--bad)"}"></span>
+                <span class="host">${m.host}</span>
+                <span class="spd">${m.speed > 0 ? fmtSpeed(m.speed) : "超时"}</span>
+              </div>
+            `).join("")}
+          </div>
+        </section>` : "";
+
+    const limits = [
+      { v: null, label: "跟随全局" },
+      { v: 512, label: "512 KB/s" },
+      { v: 2048, label: "2 MB/s" },
+      { v: 5120, label: "5 MB/s" }
+    ];
+
+    document.getElementById("inspBody").innerHTML = `
+      <div class="insp-hero" data-status="${task.status}">
+        <div class="insp-hero-top">
+          <div class="insp-big-pct mono">${task.status === "done" ? "100" : p.toFixed(1)}<small>%</small></div>
+          <div class="mono" style="text-align:right;font-size:12px;">
+            <div style="font-weight:600;color:var(--text)">${task.status === "downloading" ? fmtSpeed(task.speed) : si.label}</div>
+            <div style="color:var(--text-3)">${fmtBytes(task.downloaded)} / ${fmtBytes(task.total)}</div>
+          </div>
+        </div>
+        ${miniSegmentsHtml(task)}
+      </div>
+
+      <section>
+        <h3 class="insp-sec-title"><span>32 分段热力矩阵</span><span class="mono">${task.segments.filter(v => v >= 100).length}/32 完成</span></h3>
+        <div class="seg-grid">${segHtml}</div>
+      </section>
+
+      ${mirrorsHtml}
+
+      <section>
+        <h3 class="insp-sec-title"><span>单任务限速（新增能力）</span></h3>
+        <div class="limit-pills">
+          ${limits.map(opt => `
+            <button class="limit-pill ${task.speedLimit === opt.v ? "active" : ""}" data-task-limit="${opt.v === null ? "null" : opt.v}" type="button">${opt.label}</button>
+          `).join("")}
+        </div>
+      </section>
+
+      <section>
+        <h3 class="insp-sec-title"><span>任务元信息</span></h3>
+        <div class="kv-list">
+          <div class="kv-item"><span>保存目录</span><strong class="mono">${task.directory}</strong></div>
+          <div class="kv-item"><span>校验方式</span><strong class="mono">${task.checksum}</strong></div>
+          <div class="kv-item"><span>下载链接</span><strong class="mono" style="font-size:11px;color:var(--text-2)">${task.url}</strong></div>
+        </div>
+      </section>
+    `;
+
+    document.getElementById("inspFoot").innerHTML = `
+      ${task.status === "downloading"
+        ? `<button class="primary-btn" data-insp-act="pause" type="button">暂停任务</button>`
+        : task.status !== "done"
+          ? `<button class="primary-btn" data-insp-act="resume" type="button">${task.status === "error" ? "原地重试" : "继续下载"}</button>`
+          : `<button class="primary-btn" data-insp-act="open" type="button">打开文件目录</button>`}
+      <button class="ghost-chip" style="height:32px;justify-content:center;" data-insp-act="reprobe" type="button">重新探测</button>
+    `;
+  }
+
+  function renderAll() {
+    renderNav();
+    renderTasks();
+    renderInspector();
+  }
+
+  function switchScheme(scheme) {
+    state.scheme = scheme;
+    document.getElementById("appWindow").dataset.scheme = scheme;
+    document.getElementById("canvasStage").dataset.scheme = scheme;
+    document.getElementById("schemeTag").textContent = SCHEMES[scheme].tag;
+    document.querySelectorAll(".scheme-tab").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.pick === scheme);
+    });
+    // Linear 默认展开右侧分栏；其余方案默认收起抽屉展示全宽布局（点击行即滑出）
+    state.inspectorOpen = (scheme === "linear");
+    renderAll();
+  }
+
+  // 动作处理
+  function toggleTask(id, forceAct) {
+    const t = state.tasks.find(x => x.id === id);
+    if (!t) return;
+    const act = forceAct || (t.status === "downloading" ? "pause" : "resume");
+    if (act === "pause") {
+      t.status = "paused"; t.speed = 0;
+      toast(`已暂停：${t.filename}`);
+    } else if (act === "resume") {
+      if (t.status === "done") return;
+      t.status = "downloading"; t.error = null;
+      t.speed = (6 + Math.random() * 14) * 1024 ** 2;
+      toast(`已恢复下载：${t.filename}`);
+    } else if (act === "remove") {
+      state.tasks = state.tasks.filter(x => x.id !== id);
+      if (state.selectedId === id) state.selectedId = state.tasks[0]?.id || null;
+      toast(`已移除任务：${t.filename}`);
+    } else if (act === "reprobe") {
+      if (t.status === "downloading") { toast("请先暂停任务后再重新探测"); return; }
+      t.error = null;
+      if (t.status === "error") t.status = "paused";
+      toast(`重新探测完成：来源正常，支持断点续传`);
+    } else if (act === "open") {
+      toast(`已打开目录：${t.directory}`);
+    } else if (act === "copy") {
+      navigator.clipboard?.writeText(t.url).catch(() => {});
+      toast("已复制下载链接");
+    }
+    renderAll();
+  }
+
+  // 事件绑定
+  document.getElementById("schemeTabs").addEventListener("click", e => {
+    const btn = e.target.closest(".scheme-tab");
+    if (btn) switchScheme(btn.dataset.pick);
+  });
+
+  document.addEventListener("click", e => {
+    // 导航过滤
+    const nav = e.target.closest("[data-filter]");
+    if (nav) {
+      state.view = "tasks";
+      state.filter = nav.dataset.filter;
+      renderAll();
+      return;
+    }
+    // 行操作按钮
+    const rAct = e.target.closest("[data-row-act]");
+    if (rAct) {
+      e.stopPropagation();
+      toggleTask(rAct.dataset.id, rAct.dataset.rowAct);
+      return;
+    }
+    // 选中任务行
+    const row = e.target.closest(".task-item");
+    if (row) {
+      state.selectedId = row.dataset.id;
+      state.inspectorOpen = true;
+      renderAll();
+      return;
+    }
+    // 单任务限速
+    const tl = e.target.closest("[data-task-limit]");
+    if (tl) {
+      const t = state.tasks.find(x => x.id === state.selectedId);
+      if (t) {
+        t.speedLimit = tl.dataset.taskLimit === "null" ? null : Number(tl.dataset.taskLimit);
+        toast(t.speedLimit ? `单任务限速已设为 ${fmtSpeed(t.speedLimit * 1024)}` : "已恢复跟随全局限速");
+        renderAll();
+      }
+      return;
+    }
+    // 检查器底部按钮
+    const ia = e.target.closest("[data-insp-act]");
+    if (ia && state.selectedId) {
+      toggleTask(state.selectedId, ia.dataset.inspAct);
+      return;
+    }
+    // 关闭右键菜单与弹层
+    if (!e.target.closest("#ctxMenu")) document.getElementById("ctxMenu").classList.remove("open");
+    if (!e.target.closest("#speedPopover") && !e.target.closest("#speedLimitPill")) {
+      document.getElementById("speedPopover").classList.remove("open");
+    }
+  });
+
+  // 右键任务呼出菜单
+  document.getElementById("tasksContainer").addEventListener("contextmenu", e => {
+    const row = e.target.closest(".task-item");
+    if (!row) return;
+    e.preventDefault();
+    state.ctxTaskId = row.dataset.id;
+    const menu = document.getElementById("ctxMenu");
+    menu.style.left = `${Math.min(e.clientX, window.innerWidth - 210)}px`;
+    menu.style.top = `${Math.min(e.clientY, window.innerHeight - 200)}px`;
+    menu.classList.add("open");
+  });
+  document.getElementById("ctxMenu").addEventListener("click", e => {
+    const item = e.target.closest(".ctx-item");
+    if (!item || !state.ctxTaskId) return;
+    const act = item.dataset.act;
+    if (act === "inspect") {
+      state.selectedId = state.ctxTaskId;
+      state.inspectorOpen = true;
+      renderAll();
+    } else {
+      toggleTask(state.ctxTaskId, act === "toggle" ? null : act);
+    }
+    document.getElementById("ctxMenu").classList.remove("open");
+  });
+
+  // 侧栏/顶栏 RSS & 设置
+  ["sideRssBtn", "arcRssBtn"].forEach(id => {
+    document.getElementById(id).addEventListener("click", () => {
+      state.view = "rss";
+      renderAll();
+    });
+  });
+  ["sideSettingsBtn", "arcSettingsBtn"].forEach(id => {
+    document.getElementById(id).addEventListener("click", () => {
+      toast("偏好设置：包含代理热生效、浏览器 Cookie、外观预设与自动更新");
+    });
+  });
+  document.getElementById("closeInspBtn").addEventListener("click", () => {
+    state.inspectorOpen = false;
+    renderAll();
+  });
+
+  // 快捷限速弹层
+  document.getElementById("speedLimitPill").addEventListener("click", () => {
+    document.getElementById("speedPopover").classList.toggle("open");
+  });
+  document.getElementById("globalLimitPills").addEventListener("click", e => {
+    const p = e.target.closest("[data-limit]");
+    if (!p) return;
+    state.globalLimitKbps = Number(p.dataset.limit);
+    document.querySelectorAll("#globalLimitPills .limit-pill").forEach(b => b.classList.toggle("active", b === p));
+    const pill = document.getElementById("speedLimitPill");
+    pill.classList.toggle("limited", state.globalLimitKbps > 0);
+    document.getElementById("speedLimitLabel").textContent = state.globalLimitKbps > 0 ? `限 ${fmtSpeed(state.globalLimitKbps * 1024)}` : "不限速";
+    document.getElementById("speedPopover").classList.remove("open");
+    toast(state.globalLimitKbps > 0 ? `全局限速已调整为 ${fmtSpeed(state.globalLimitKbps * 1024)}` : "已取消全局限速");
+  });
+
+  // 搜索 / 类型筛选 / 排序 / 批量操作
+  document.getElementById("searchInput").addEventListener("input", e => {
+    state.search = e.target.value.trim();
+    renderTasks();
+  });
+  document.getElementById("kindPills").addEventListener("click", e => {
+    const p = e.target.closest("[data-kind]");
+    if (!p) return;
+    state.kindFilter = p.dataset.kind;
+    document.querySelectorAll("#kindPills .kind-pill").forEach(b => b.classList.toggle("active", b === p));
+    renderTasks();
+  });
+  document.getElementById("sortSelect").addEventListener("change", e => {
+    state.sort = e.target.value;
+    renderTasks();
+  });
+  document.getElementById("pauseAllBtn").addEventListener("click", () => {
+    let n = 0;
+    state.tasks.forEach(t => { if (t.status === "downloading") { t.status = "paused"; t.speed = 0; n++; } });
+    toast(n ? `已全部暂停 ${n} 个活动任务` : "当前没有进行中的任务");
+    renderAll();
+  });
+  document.getElementById("resumeAllBtn").addEventListener("click", () => {
+    let n = 0;
+    state.tasks.forEach(t => { if (t.status === "paused") { t.status = "downloading"; t.speed = (8 + Math.random() * 10) * 1024 ** 2; n++; } });
+    toast(n ? `已恢复 ${n} 个暂停任务` : "没有可恢复的任务");
+    renderAll();
+  });
+  document.getElementById("retryFailedBtn").addEventListener("click", () => {
+    let n = 0;
+    state.tasks.forEach(t => { if (t.status === "error") { t.status = "downloading"; t.error = null; t.speed = 11.4 * 1024 ** 2; n++; } });
+    toast(n ? `已重试 ${n} 个失败任务` : "当前没有失败任务");
+    renderAll();
+  });
+  document.getElementById("clearDoneBtn").addEventListener("click", () => {
+    const before = state.tasks.length;
+    state.tasks = state.tasks.filter(t => t.status !== "done");
+    const removed = before - state.tasks.length;
+    toast(removed ? `已清理 ${removed} 条已完成记录` : "没有可清理的已完成任务");
+    renderAll();
+  });
+
+  // URL 解析预览演示
+  function openSampleProbe(key) {
+    const sample = SAMPLES[key] || SAMPLES.http;
+    state.pendingSample = sample;
+    document.getElementById("urlInput").value = sample.url;
+    document.getElementById("probeName").textContent = sample.filename;
+    document.getElementById("probeMeta").textContent = sample.meta;
+    document.getElementById("probeMirrors").innerHTML = sample.mirrors.length
+      ? sample.mirrors.map(m => `<span class="mirror-tag">${m.host} <b>${fmtSpeed(m.speed)}</b></span>`).join("")
+      : `<span class="mirror-tag">DHT + Tracker 自动寻源</span>`;
+    document.getElementById("probePreview").classList.add("open");
+  }
+  document.querySelectorAll(".sample-pill").forEach(btn => {
+    btn.addEventListener("click", () => openSampleProbe(btn.dataset.sample));
+  });
+  document.getElementById("pasteDemoBtn").addEventListener("click", () => {
+    openSampleProbe("http");
+    toast("已从剪贴板识别直链并完成探测");
+  });
+  document.getElementById("probeBtn").addEventListener("click", () => {
+    const val = document.getElementById("urlInput").value.trim();
+    if (!val) { openSampleProbe("http"); return; }
+    if (val.includes("magnet:")) openSampleProbe("torrent");
+    else if (val.includes(".m3u8")) openSampleProbe("hls");
+    else openSampleProbe("http");
+  });
+  document.getElementById("cancelProbeBtn").addEventListener("click", () => {
+    document.getElementById("probePreview").classList.remove("open");
+    state.pendingSample = null;
+  });
+  document.getElementById("startTaskBtn").addEventListener("click", () => {
+    const s = state.pendingSample || SAMPLES.http;
+    const id = `t_${Date.now()}`;
+    state.tasks.unshift({
+      id,
+      filename: s.filename,
+      url: s.url,
+      kind: s.kind,
+      status: "downloading",
+      total: s.total,
+      downloaded: s.total * 0.04,
+      speed: 14.5 * 1024 ** 2,
+      connections: 16,
+      speedLimit: null,
+      directory: "D:\\Ferry下载",
+      checksum: s.kind === "http" ? "SHA-256" : "分片校验",
+      mirrors: s.mirrors,
+      segments: Array.from({ length: 32 }, (_, i) => i < 2 ? 100 : Math.floor(Math.random() * 18)),
+      createdAt: Date.now()
+    });
+    state.selectedId = id;
+    state.inspectorOpen = true;
+    document.getElementById("urlInput").value = "";
+    document.getElementById("probePreview").classList.remove("open");
+    toast(`已加入下载队列：${s.filename}`);
+    renderAll();
+  });
+
+  // 对比弹层
+  function renderCompareModal() {
+    document.getElementById("compareGrid").innerHTML = Object.entries(SCHEMES).map(([key, info]) => `
+      <div class="compare-card ${state.scheme === key ? "current" : ""}">
+        <h3>
+          <span>${info.name}</span>
+          <button class="studio-btn" type="button" data-apply-scheme="${key}">
+            ${state.scheme === key ? "当前预览中" : "切换预览"}
+          </button>
+        </h3>
+        <p>${info.desc}</p>
+        <p style="color:#c7d0e8;font-size:12px;">适用场景：${info.bestFor}</p>
+        <div class="compare-tags">${info.tags.map(t => `<span>${t}</span>`).join("")}</div>
+      </div>
+    `).join("");
+  }
+  document.getElementById("openCompareBtn").addEventListener("click", () => {
+    renderCompareModal();
+    document.getElementById("compareMask").classList.add("open");
+  });
+  document.getElementById("closeCompareBtn").addEventListener("click", () => {
+    document.getElementById("compareMask").classList.remove("open");
+  });
+  document.getElementById("compareMask").addEventListener("click", e => {
+    if (e.target.id === "compareMask") e.target.classList.remove("open");
+    const btn = e.target.closest("[data-apply-scheme]");
+    if (btn) {
+      switchScheme(btn.dataset.applyScheme);
+      document.getElementById("compareMask").classList.remove("open");
+    }
+  });
+
+  // 动态速率仿真
+  document.getElementById("toggleSimBtn").addEventListener("click", e => {
+    state.simRunning = !state.simRunning;
+    e.currentTarget.classList.toggle("on", state.simRunning);
+    toast(state.simRunning ? "已开启实时速率仿真" : "已暂停速率仿真");
+  });
+
+  setInterval(() => {
+    if (!state.simRunning) return;
+    const active = state.tasks.filter(t => t.status === "downloading");
+    const globalCap = state.globalLimitKbps > 0 ? state.globalLimitKbps * 1024 : Infinity;
+    let totalSpd = 0;
+
+    active.forEach(t => {
+      let base = t.speed || 9 * 1024 ** 2;
+      base = Math.max(2 * 1024 ** 2, Math.min(28 * 1024 ** 2, base + (Math.random() - 0.48) * 3.2 * 1024 ** 2));
+      const perCap = t.speedLimit ? t.speedLimit * 1024 : Infinity;
+      const shareCap = globalCap / Math.max(active.length, 1);
+      t.speed = Math.round(Math.min(base, perCap, shareCap));
+      t.downloaded = Math.min(t.total, t.downloaded + t.speed * 0.7);
+      // 推进分段
+      for (let i = 0; i < t.segments.length; i++) {
+        if (t.segments[i] < 100 && Math.random() < 0.25) {
+          t.segments[i] = Math.min(100, t.segments[i] + Math.ceil(Math.random() * 8));
+        }
+      }
+      if (t.downloaded >= t.total) {
+        t.status = "done"; t.speed = 0;
+        t.segments = t.segments.map(() => 100);
+        toast(`下载完成并校验通过：${t.filename}`);
+      } else {
+        totalSpd += t.speed;
+      }
+    });
+
+    state.speedHistory.push(Number((totalSpd / 1024 ** 2).toFixed(1)));
+    if (state.speedHistory.length > 26) state.speedHistory.shift();
+    renderAll();
+  }, 850);
+
+  // 全局快捷键：1-4 切方案，Ctrl+K / '/' 聚焦搜索，Space 暂停/继续选中任务，Esc 关闭浮层
+  window.addEventListener("keydown", e => {
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      document.getElementById("searchInput").focus();
+      return;
+    }
+    if (e.key === "Escape") {
+      document.getElementById("compareMask").classList.remove("open");
+      document.getElementById("speedPopover").classList.remove("open");
+      document.getElementById("ctxMenu").classList.remove("open");
+      if (state.scheme !== "linear") { state.inspectorOpen = false; renderAll(); }
+      return;
+    }
+    if (typing) return;
+    if (e.key === "/") { e.preventDefault(); document.getElementById("searchInput").focus(); }
+    if (e.key === "1") switchScheme("linear");
+    if (e.key === "2") switchScheme("sequoia");
+    if (e.key === "3") switchScheme("arc");
+    if (e.key === "4") switchScheme("raycast");
+    if (e.key === " " && state.selectedId) {
+      e.preventDefault();
+      toggleTask(state.selectedId);
+    }
+  });
+
+  // 初始渲染
+  renderAll();
+})();
+</script>
+</body>
+</html>
