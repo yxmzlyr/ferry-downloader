@@ -323,6 +323,77 @@ def import_source(path: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- 下载
+async def _download_remote(
+    client: httpx.AsyncClient,
+    url: str,
+    part: Path,
+    expected_total: int,
+    attempts: int = 6,
+) -> None:
+    """支持 HTTP Range 断点续传与断线自动重试的流式下载。"""
+    timeout = httpx.Timeout(connect=20, read=60, write=60, pool=20)
+    last_error: Exception | None = None
+
+    for attempt in range(attempts):
+        done = part.stat().st_size if part.exists() else 0
+        if expected_total > 0 and done >= expected_total:
+            STATE["progress"] = 99
+            return
+
+        headers = {"Range": f"bytes={done}-"} if done > 0 else {}
+        try:
+            async with client.stream(
+                "GET", url, headers=headers, timeout=timeout, follow_redirects=True
+            ) as response:
+                if response.status_code == 416 and done > 0:
+                    if expected_total > 0 and done >= expected_total:
+                        STATE["progress"] = 99
+                        return
+                    part.unlink(missing_ok=True)
+                    done = 0
+                    continue
+
+                if response.status_code in RETRY_STATUS and attempt < attempts - 1:
+                    last_error = httpx.HTTPStatusError(
+                        _status_error(response), request=response.request, response=response
+                    )
+                    await asyncio.sleep(min(8.0, 1.0 * (2**attempt)))
+                    continue
+
+                response.raise_for_status()
+
+                resumed = done > 0 and response.status_code == 206
+                mode = "ab" if resumed else "wb"
+                if not resumed:
+                    done = 0
+                    total = int(response.headers.get("content-length") or expected_total or 0)
+                else:
+                    clen = int(response.headers.get("content-length") or 0)
+                    total = expected_total or (done + clen if clen else 0)
+
+                if total:
+                    STATE["progress"] = min(99, int(done / total * 100))
+
+                with open(part, mode) as handle:
+                    async for chunk in response.aiter_bytes(256 * 1024):
+                        handle.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            STATE["progress"] = min(99, int(done / total * 100))
+
+                if total > 0 and done < total:
+                    raise httpx.ReadError(f"连接提前中断（已收 {done}/{total} 字节）")
+                return
+        except RETRY_ERRORS as exc:
+            last_error = exc
+            if attempt >= attempts - 1:
+                raise
+            await asyncio.sleep(min(8.0, 1.0 * (2**attempt)))
+
+    if last_error:
+        raise last_error
+
+
 async def download(client: httpx.AsyncClient, version: str | None = None) -> dict[str, Any]:
     if version:
         picked = pick(version)
@@ -335,34 +406,38 @@ async def download(client: httpx.AsyncClient, version: str | None = None) -> dic
 
     STATE.update(stage="downloading", progress=0, error=None)
     # 快照：下载途中用户改选版本，也不会把校验目标换成别的包
+    target_ver = str(STATE.get("target") or "latest")
+    safe_ver = re.sub(r"[^0-9A-Za-z._-]+", "_", target_ver)
     _PENDING_SHA.update(sha256=STATE.get("sha256"), version=STATE.get("target"))
+    expected_total = int(STATE.get("size") or 0)
+
+    STAGING.mkdir(parents=True, exist_ok=True)
     target = STAGING / "update.zip"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    resumable = False
+    part = STAGING / f"update-{safe_ver}.zip.part"
+    for stale in STAGING.glob("update-*.zip.part"):
+        if stale != part:
+            stale.unlink(missing_ok=True)
+
     try:
         local = _local_path(str(url))
         if local is not None:
-            shutil.copyfile(local, target)
+            shutil.copyfile(local, part)
             STATE["progress"] = 100
         else:
-            timeout = httpx.Timeout(connect=20, read=180, write=60, pool=20)
-            async with client.stream("GET", url, timeout=timeout, follow_redirects=True) as response:
-                response.raise_for_status()
-                resumable = "bytes" in (response.headers.get("accept-ranges") or "").lower()
-                total = int(response.headers.get("content-length") or STATE.get("size") or 0)
-                done = 0
-                with open(target, "wb") as handle:
-                    async for chunk in response.aiter_bytes(256 * 1024):
-                        handle.write(chunk)
-                        done += len(chunk)
-                        if total:
-                            STATE["progress"] = min(100, int(done / total * 100))
-        _verify(target)
+            await _download_remote(client, str(url), part, expected_total)
+        _verify(part)
+        os.replace(part, target)
         _extract(target)
-        STATE.update(stage="ready", progress=100)
+        STATE.update(stage="ready", progress=100, error=None)
+    except ValueError as exc:
+        # 校验失败或压缩包异常：清理坏的断点文件，下次重下
+        part.unlink(missing_ok=True)
+        STATE.update(stage="error", error=f"下载失败：{exc}")
+    except httpx.HTTPStatusError as exc:
+        STATE.update(stage="error", error=f"下载失败：{_status_error(exc.response)}")
     except Exception as exc:
         detail = str(exc) or type(exc).__name__
-        hint = "" if resumable else "（该源不支持断点续传，需要整包重下）"
+        hint = "（已保留断点，可点击重试继续下载，或在「代理」中配置本地代理）" if part.exists() else ""
         STATE.update(stage="error", error=f"下载失败：{detail}{hint}")
     return status()
 

@@ -313,6 +313,76 @@ class UpdaterTests(unittest.TestCase):
             finally:
                 updater.STAGING = old
 
+    def test_download_resumes_after_read_error(self):
+        import hashlib
+        import io
+        import httpx
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("Ferry.exe", b"ferry-binary-payload-" * 100)
+        full = buf.getvalue()
+        digest = hashlib.sha256(full).hexdigest()
+        split = len(full) // 2
+        seen_ranges: list[str | None] = []
+
+        class FakeStream:
+            def __init__(self, status_code, headers, chunks, fail_mid=False):
+                self.status_code = status_code
+                self.headers = headers
+                self._chunks = chunks
+                self._fail_mid = fail_mid
+                self.request = httpx.Request("GET", "https://example.com/ferry.zip")
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_a):
+                return False
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise httpx.HTTPStatusError("err", request=self.request, response=self)
+
+            async def aiter_bytes(self, _size):
+                yield self._chunks
+                if self._fail_mid:
+                    raise httpx.ReadError("simulated tcp drop")
+
+        class FakeClient:
+            def stream(self, _method, _url, *, headers=None, **_kwargs):
+                rng = (headers or {}).get("Range")
+                seen_ranges.append(rng)
+                if rng is None:
+                    return FakeStream(200, {"content-length": str(len(full))}, full[:split], fail_mid=True)
+                self.assert_range = rng
+                return FakeStream(206, {"content-length": str(len(full) - split)}, full[split:], fail_mid=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            old_staging = updater.STAGING
+            old_state = dict(updater.STATE)
+            updater.STAGING = stage
+            updater.STATE.update(
+                stage="available",
+                target="9.9.9",
+                latest="9.9.9",
+                url="https://example.com/ferry.zip",
+                sha256=digest,
+                size=len(full),
+                versions=[{"version": "9.9.9", "url": "https://example.com/ferry.zip", "sha256": digest, "size": len(full)}],
+            )
+            try:
+                res = asyncio.run(updater.download(FakeClient()))
+                self.assertEqual(res["stage"], "ready", res)
+                self.assertEqual(res["progress"], 100)
+                self.assertEqual(seen_ranges, [None, f"bytes={split}-"])
+                self.assertTrue((stage / "payload" / "Ferry.exe").is_file())
+            finally:
+                updater.STAGING = old_staging
+                updater.STATE.clear()
+                updater.STATE.update(old_state)
+
 
 class EngineResumeTests(unittest.IsolatedAsyncioTestCase):
     async def test_resume_invokes_task_resume(self):

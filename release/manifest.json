@@ -1,10 +1,17 @@
 {
-  "version": "2.7.2",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.2/ferry-2.7.2.zip",
-  "sha256": "60ea82bdee88161ff8cc4dab058ae004d2552febc8ff80ac444a618510cffd99",
-  "notes": "彻底修复 Windows 10 窗口四角锯齿/残缺与缩放闪动问题：移除 GDI 1-bit 圆角裁切与冲突外描边，Win10 保持原生 DWM 阴影干净外框 + 内部 Arc 卡片 16px 抗锯齿圆角；Win11 自动启用系统 DWM 硬件圆角",
-  "size": 120088282,
+  "version": "2.7.3",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.3/ferry-2.7.3.zip",
+  "sha256": "01df3f0ecdc66ab4664aaaaf33e6d5d7b36e2f9d86e341684e3991f9e8f3fd95",
+  "notes": "自更新下载支持 HTTP Range 断点续传与 6 次断线自动重试，彻底解决跨网/直连 GitHub 下载大更新包时 ReadError 中断失败问题；下载失败后保留断点并支持一键重试下载",
+  "size": 120090775,
   "versions": [
+    {
+      "version": "2.7.3",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.3/ferry-2.7.3.zip",
+      "sha256": "01df3f0ecdc66ab4664aaaaf33e6d5d7b36e2f9d86e341684e3991f9e8f3fd95",
+      "notes": "自更新下载支持 HTTP Range 断点续传与 6 次断线自动重试，彻底解决跨网/直连 GitHub 下载大更新包时 ReadError 中断失败问题；下载失败后保留断点并支持一键重试下载",
+      "size": 120090775
+    },
     {
       "version": "2.7.2",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.2/ferry-2.7.2.zip",

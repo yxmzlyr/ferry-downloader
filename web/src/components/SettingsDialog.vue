@@ -395,13 +395,17 @@ function save() {
               <AppIcon name="refresh" :size="13" />{{ updBusy === "check" ? "检查中" : "检查更新" }}
             </button>
             <button
-              v-if="upd?.stage === 'available'"
+              v-if="upd?.stage === 'available' || (upd?.stage === 'error' && (pickedVersion || upd?.url))"
               class="mini hot"
               type="button"
               :disabled="updBusy !== ''"
               @click="updateAction('download')"
             >
-              {{ updBusy === "download" ? "下载中" : `下载 ${pickedVersion || upd?.latest || ""}` }}
+              {{
+                updBusy === "download"
+                  ? "下载中"
+                  : `${upd?.stage === "error" ? "重试下载" : "下载"} ${pickedVersion || upd?.latest || ""}`
+              }}
             </button>
             <button v-if="upd?.stage === 'ready'" class="mini hot" type="button" :disabled="updBusy !== ''" @click="applyUpdate">
               重启并更新

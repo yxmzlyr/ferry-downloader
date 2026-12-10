@@ -42,7 +42,7 @@ TASK_WORKSPACE = DATA_DIR / "tasks"
 DB_PATH = DATA_DIR / "duocheng.db"
 
 APP_NAME = "Ferry"
-APP_VERSION = "2.7.2"
+APP_VERSION = "2.7.3"
 
 def _default_download_dir() -> Path:
     for drive in ("D:/", "E:/", "F:/", "G:/"):
