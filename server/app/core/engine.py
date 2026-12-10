@@ -371,14 +371,23 @@ class Engine:
         return ""
 
     async def _auto_update(self) -> None:
-        await asyncio.sleep(12)
-        source = self.resolve_update_source()
-        if not source:
-            return
-        try:
-            await updater.check(source, self._client)
-        except Exception:
-            pass
+        # 启动后 4 秒执行首次自动检查，之后每 4 小时静默复查一次
+        delay = 4
+        while True:
+            await asyncio.sleep(delay)
+            delay = 4 * 3600
+            source = self.resolve_update_source()
+            if not source:
+                continue
+            if updater.status().get("stage") in ("downloading", "ready", "applying"):
+                continue
+            try:
+                await updater.check(source, self._client)
+                self._broadcast(self.snapshot())
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
 
     # ---------------------------------------------------------------- 采样与广播
     async def _tick_loop(self) -> None:
@@ -417,6 +426,7 @@ class Engine:
                 "total": len(tasks),
             },
             "settings": self._settings_repo.all(),
+            "update": updater.status(),
             "ts": time.time(),
         }
 

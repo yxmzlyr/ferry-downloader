@@ -13,6 +13,7 @@ export function useDownloader() {
   const subBusy = ref("");
   const speedHistory = ref([]);
   const theme = ref(applyTheme(loadStoredTheme()));
+  const updateInfo = ref(null);
 
   let source = null;
   let seq = 0;
@@ -20,6 +21,7 @@ export function useDownloader() {
   let lastDoneCount = -1;
   let lastDownloadDir = "";
   let themeSynced = false;
+  let notifiedUpdateVersion = "";
 
   function notify(message, tone = "info") {
     const id = ++seq;
@@ -53,6 +55,15 @@ export function useDownloader() {
 
     const sample = Number(data.stats?.speed) || 0;
     speedHistory.value = [...speedHistory.value.slice(-27), sample];
+
+    if (data.update) {
+      updateInfo.value = data.update;
+      const latest = data.update.latest || data.update.target || "";
+      if (data.update.stage === "available" && latest && latest !== notifiedUpdateVersion) {
+        notifiedUpdateVersion = latest;
+        notify(`发现新版本 v${latest}，点击顶部更新按钮可一键升级`, "ok");
+      }
+    }
   }
 
   function connect() {
@@ -220,7 +231,7 @@ export function useDownloader() {
 
   return {
     tasks, stats, settings, overview, connected, toasts,
-    subscriptions, subBusy, speedHistory, theme,
+    subscriptions, subBusy, speedHistory, theme, updateInfo,
     notify, createTask, controls, saveSettings, refreshOverview,
     setTheme, setGlobalSpeedLimit,
     createSubscription, checkSubscription, toggleSubscription, removeSubscription,

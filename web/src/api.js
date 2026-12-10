@@ -46,7 +46,11 @@ export const api = {
   checkSubscription: (id) => request(`/api/subscriptions/${id}/check`, { method: "POST" }),
 
   updateStatus: () => request("/api/update"),
-  updateCheck: () => request("/api/update/check", { method: "POST" }),
+  updateCheck: (source) =>
+    request("/api/update/check", {
+      method: "POST",
+      body: source !== undefined ? { source } : undefined,
+    }),
   updateImport: (path) => request("/api/update/import", { method: "POST", body: { path } }),
   updatePick: (version) => request("/api/update/pick", { method: "POST", body: { version } }),
   updateDownload: (version) => request("/api/update/download", { method: "POST", body: { version } }),

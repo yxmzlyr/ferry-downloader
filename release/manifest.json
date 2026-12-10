@@ -1,10 +1,17 @@
 {
-  "version": "2.7.0",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.0/ferry-2.7.0.zip",
-  "sha256": "b6e61595562cc0faf8763eb6b54473e47b16ef52b043be6120fd7b4090ba30a3",
-  "notes": "默认更新源全面切换至 GitHub（支持旧版自动平滑迁移）；新增原生防闪烁圆角窗口（Win11 DWM 硬件圆角 / Win10 UI 线程缩放同步圆角，最大化自动切回直角）；安装器支持自由选择任意盘符目录",
-  "size": 120087822,
+  "version": "2.7.1",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.1/ferry-2.7.1.zip",
+  "sha256": "f09d081b27fc460d891572d8a25ab3d89c927f7a4040bc9836cf9b9d0e812d30",
+  "notes": "修复填入新更新源后直接点检查更新无反馈的问题（自动带入并保存输入框地址，无论成功/最新/失败均即时弹窗提示）；新增全自动更新检测（启动 4 秒自动检查、每 4 小时静默复查，发现新版本后标题栏出现醒目更新胶囊并弹提示）",
+  "size": 120089963,
   "versions": [
+    {
+      "version": "2.7.1",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.1/ferry-2.7.1.zip",
+      "sha256": "f09d081b27fc460d891572d8a25ab3d89c927f7a4040bc9836cf9b9d0e812d30",
+      "notes": "修复填入新更新源后直接点检查更新无反馈的问题（自动带入并保存输入框地址，无论成功/最新/失败均即时弹窗提示）；新增全自动更新检测（启动 4 秒自动检查、每 4 小时静默复查，发现新版本后标题栏出现醒目更新胶囊并弹提示）",
+      "size": 120089963
+    },
     {
       "version": "2.7.0",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.0/ferry-2.7.0.zip",

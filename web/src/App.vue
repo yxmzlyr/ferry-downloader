@@ -13,7 +13,7 @@ import { formatBytes, formatSpeed } from "./utils/format";
 
 const {
   tasks, stats, settings, overview, connected, toasts,
-  subscriptions, subBusy, speedHistory, theme,
+  subscriptions, subBusy, speedHistory, theme, updateInfo,
   notify, controls, saveSettings, createTask, setTheme, setGlobalSpeedLimit,
   createSubscription, checkSubscription, toggleSubscription, removeSubscription,
 } = useDownloader();
@@ -22,7 +22,13 @@ const view = ref("tasks");
 const filter = ref("all");
 const selectedId = ref(null);
 const settingsOpen = ref(false);
+const settingsFocusUpdate = ref(false);
 const taskListRef = ref(null);
+
+function openSettings(focusUpdate = false) {
+  settingsFocusUpdate.value = Boolean(focusUpdate);
+  settingsOpen.value = true;
+}
 const isMaximized = ref(false);
 
 function syncMaxState() {
@@ -221,8 +227,10 @@ onBeforeUnmount(() => {
       :connected="connected"
       :speed="stats.speed || 0"
       :global-limit="settings.global_speed_limit || 0"
+      :update-info="updateInfo"
       @update:theme="setTheme"
       @update:global-limit="setGlobalSpeedLimit"
+      @open-update="openSettings(true)"
     />
 
     <!-- Arc Studio Bento 悬浮圆角主画布 -->
@@ -260,7 +268,7 @@ onBeforeUnmount(() => {
             <b class="mono">{{ subscriptions.length }}</b>
           </button>
 
-          <button class="settings top-action" type="button" title="偏好设置 (Ctrl+,)" @click="settingsOpen = true">
+          <button class="settings top-action" type="button" title="偏好设置 (Ctrl+,)" @click="openSettings(false)">
             <AppIcon name="settings" :size="14" />
             <span>偏好设置</span>
           </button>
@@ -415,7 +423,8 @@ onBeforeUnmount(() => {
       v-if="settingsOpen"
       :settings="settings"
       :theme="theme"
-      @close="settingsOpen = false"
+      :focus-update="settingsFocusUpdate"
+      @close="settingsOpen = false; settingsFocusUpdate = false"
       @save="onSaveSettings"
       @update:theme="setTheme($event, true)"
       @notify="notify"

@@ -25,15 +25,24 @@ class PickRequest(BaseModel):
     version: str
 
 
+class CheckRequest(BaseModel):
+    source: str | None = None
+
+
 @router.get("")
 async def read_status() -> dict:
     return updater.status()
 
 
 @router.post("/check")
-async def check(request: Request) -> dict:
+async def check(request: Request, payload: CheckRequest | None = None) -> dict:
     engine = request.app.state.engine
-    source = engine.resolve_update_source()
+    if payload and payload.source is not None:
+        cleaned = payload.source.strip()
+        engine.settings_repo.patch({"update_source": cleaned})
+        source = cleaned or engine.resolve_update_source()
+    else:
+        source = engine.resolve_update_source()
     if not source:
         return updater.status() | {
             "error": "尚未配置更新源：在设置里填写 manifest 地址、点「导入」选择清单文件，"

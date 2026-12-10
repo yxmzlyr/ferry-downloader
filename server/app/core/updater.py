@@ -106,8 +106,8 @@ async def _get_with_retry(
     client: httpx.AsyncClient,
     url: str,
     *,
-    timeout: float = 15.0,
-    attempts: int = 3,
+    timeout: float = 10.0,
+    attempts: int = 2,
 ) -> httpx.Response:
     """5xx / 超时重试，指数退避；4xx 直接返回（重试也没用）。"""
     delay = 0.5
@@ -241,7 +241,7 @@ async def check(source: str, client: httpx.AsyncClient) -> dict[str, Any]:
     except RETRY_ERRORS as exc:
         STATE.update(
             stage="idle",
-            error=f"无法连接更新源（{type(exc).__name__}），请检查网络或稍后重试",
+            error=f"无法连接更新源（{type(exc).__name__}），请检查网络或在「代理」中配置本地代理",
         )
         return status()
     except FileNotFoundError as exc:

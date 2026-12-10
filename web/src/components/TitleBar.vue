@@ -9,8 +9,18 @@ const props = defineProps({
   connected: { type: Boolean, default: false },
   speed: { type: Number, default: 0 },
   globalLimit: { type: Number, default: 0 },
+  updateInfo: { type: Object, default: null },
 });
-const emit = defineEmits(["update:theme", "update:global-limit"]);
+const emit = defineEmits(["update:theme", "update:global-limit", "open-update"]);
+
+const updateBadge = computed(() => {
+  const u = props.updateInfo;
+  if (!u) return null;
+  if (u.stage === "ready") return { text: `重启更新 v${u.target || u.latest || ""}`, tone: "ready" };
+  if (u.stage === "downloading") return { text: `更新中 ${u.progress || 0}%`, tone: "busy" };
+  if (u.stage === "available" && u.latest) return { text: `发现新版本 v${u.latest}`, tone: "avail" };
+  return null;
+});
 
 const native = ref(false);
 const maximized = ref(false);
@@ -96,6 +106,20 @@ async function invoke(action) {
     </div>
 
     <div class="spacer" />
+
+    <!-- 自动检测到新版本时的醒目更新胶囊 -->
+    <button
+      v-if="updateBadge"
+      class="tb-pill update-pill"
+      :data-tone="updateBadge.tone"
+      type="button"
+      title="点击查看更新详情并升级"
+      @dblclick.stop
+      @click="emit('open-update')"
+    >
+      <AppIcon name="refresh" :size="12" />
+      <span>{{ updateBadge.text }}</span>
+    </button>
 
     <!-- 皮肤切换器 -->
     <div class="tb-menu-wrap" @dblclick.stop>
@@ -263,6 +287,25 @@ async function invoke(action) {
   border-color: var(--warn);
   color: var(--warn);
   background: var(--warn-soft);
+}
+.update-pill {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.update-pill:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+.update-pill[data-tone="ready"] {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.update-pill[data-tone="ready"]:hover {
+  background: var(--ok);
+  color: #ffffff;
 }
 .swatch-dot {
   width: 11px;

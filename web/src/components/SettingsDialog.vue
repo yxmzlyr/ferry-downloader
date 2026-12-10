@@ -10,8 +10,10 @@ import { THEMES } from "../utils/themes";
 const props = defineProps({
   settings: { type: Object, default: () => ({}) },
   theme: { type: String, default: "arc" },
+  focusUpdate: { type: Boolean, default: false },
 });
 const emit = defineEmits(["close", "save", "update:theme", "notify"]);
+const updateSectionRef = ref(null);
 
 const draft = reactive({
   download_dir: props.settings.download_dir || "",
@@ -47,6 +49,9 @@ onMounted(async () => {
   });
   await refreshUpdate();
   pickedVersion.value = upd.value?.target || upd.value?.latest || "";
+  if (props.focusUpdate && updateSectionRef.value) {
+    updateSectionRef.value.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 });
 watch(
   () => props.settings.update_source,
@@ -107,10 +112,21 @@ async function updateAction(kind) {
   updBusy.value = kind;
   try {
     if (kind === "check") {
-      upd.value = await api.updateCheck();
+      // 直接把当前输入框里的更新源发给后端并同步保存，不必先点「保存设置」再检查
+      upd.value = await api.updateCheck(draft.update_source.trim());
       pickedVersion.value = upd.value?.target || upd.value?.latest || "";
+      if (upd.value?.error) {
+        emit("notify", upd.value.error, "bad");
+      } else if (upd.value?.stage === "available") {
+        emit("notify", `发现新版本 v${upd.value.latest}，点击下载即可升级`, "ok");
+      } else if (upd.value?.latest) {
+        emit("notify", `检查完成：当前已是最新版本（v${upd.value.current}）`, "info");
+      } else {
+        emit("notify", "未在更新源中发现可用版本", "info");
+      }
     } else if (kind === "download") {
       upd.value = await api.updateDownload(pickedVersion.value || undefined);
+      if (upd.value?.error) emit("notify", upd.value.error, "bad");
     } else {
       upd.value = await api.updateDownload();
     }
@@ -331,7 +347,7 @@ function save() {
         </div>
       </section>
 
-      <section>
+      <section ref="updateSectionRef">
         <h3 class="sec-title">软件更新 / Update</h3>
         <div class="row">
           <div class="label">
