@@ -1,10 +1,17 @@
 {
-  "version": "2.8.1",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.1/ferry-2.8.1.zip",
-  "sha256": "2bfa8a5d4f6066bfb5c9f6755b1838337b45ad1ea49ff1c1ca48c05fb02b12ae",
-  "notes": "修复 YouTube 链接解析 HTTP 403 失败问题（全部 YouTube 链接直走内置 yt-dlp+ffmpeg 引擎，支持免登录与清晰度选择）+ 代理栏自动识别本机系统代理与常见本地代理端口",
-  "size": 120103699,
+  "version": "2.8.2",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.2/ferry-2.8.2.zip",
+  "sha256": "c04e4a7c4f86b9e23c57ad75944f5fe11bacb752c18ef508651d3a3476cb2b75",
+  "notes": "修复桌面端「选择位置」与「选择文件」对话框点击无响应问题（修正 pywebview create_file_dialog 参数名与文件过滤器格式）",
+  "size": 120103732,
   "versions": [
+    {
+      "version": "2.8.2",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.2/ferry-2.8.2.zip",
+      "sha256": "c04e4a7c4f86b9e23c57ad75944f5fe11bacb752c18ef508651d3a3476cb2b75",
+      "notes": "修复桌面端「选择位置」与「选择文件」对话框点击无响应问题（修正 pywebview create_file_dialog 参数名与文件过滤器格式）",
+      "size": 120103732
+    },
     {
       "version": "2.8.1",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.1/ferry-2.8.1.zip",

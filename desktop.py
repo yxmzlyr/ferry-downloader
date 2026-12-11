@@ -294,31 +294,45 @@ class WindowApi:
         """原生目录对话框（WebView2 弹出，不依赖 tkinter）。"""
         import webview
 
+        init_dir = ""
+        if initial:
+            cand = Path(initial).expanduser()
+            if cand.is_dir():
+                init_dir = str(cand)
         try:
             chosen = self._window.create_file_dialog(
                 webview.FileDialog.FOLDER,
-                folder=initial or None,
+                directory=init_dir,
                 allow_multiple=False,
             )
-        except Exception:
+        except Exception as exc:
+            _bootlog(f"pick_folder failed: {exc!r}")
             return {"path": None}
         if chosen:
             return {"path": list(chosen)[0]}
         return {"path": None}
 
     def pick_file(self, initial: str = "", patterns: str = "*.json") -> dict:
-        """原生文件对话框（用于导入更新源清单）。"""
+        """原生文件对话框（用于导入更新源清单 / cookies.txt）。"""
         import webview
 
-        folder = str(Path(initial).parent) if initial and Path(initial).exists() else None
+        folder = ""
+        if initial:
+            cand = Path(initial).expanduser()
+            if cand.exists():
+                folder = str(cand.parent if cand.is_file() else cand)
+        raw_patterns = [p.strip() for p in patterns.split(";") if p.strip()] or ["*.json"]
+        ftypes = [p if "(" in p else f"指定文件 ({p})" for p in raw_patterns]
+        ftypes.append("所有文件 (*.*)")
         try:
             chosen = self._window.create_file_dialog(
                 webview.FileDialog.OPEN,
-                directory=folder or None,
+                directory=folder,
                 allow_multiple=False,
-                file_types=tuple(p.strip() for p in patterns.split(";") if p.strip()) or ("*.json",),
+                file_types=tuple(ftypes),
             )
-        except Exception:
+        except Exception as exc:
+            _bootlog(f"pick_file failed: {exc!r}")
             return {"path": None}
         if chosen:
             return {"path": list(chosen)[0]}
