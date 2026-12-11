@@ -100,6 +100,8 @@ async def probe_link(
             "used_guest": extracted.used_guest,
             "note": note,
         }
+    if not extracted.ok and extracted.is_youtube and extracted.error:
+        raise DownloadError(f"YouTube 解析失败：{extracted.error}")
     # 网盘 / 中转页解析（可插拔）；未命中或失败一律静默回退，不影响直链
     resolved = await resolve_page(client, url, headers)
     resolved_name = ""

@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 
 from ..config import APP_VERSION
+from ..core.extractor import detect_local_proxy
 from ..core.osopen import open_path, reveal_path
 
 router = APIRouter(prefix="/api/system", tags=["system"])
@@ -31,7 +32,13 @@ async def overview(request: Request) -> dict:
         "platform": platform.system(),
         "download_dir": str(directory),
         "disk": {"total": usage.total, "free": usage.free},
+        "detected_proxy": detect_local_proxy(),
     }
+
+
+@router.post("/detect-proxy")
+async def detect_proxy() -> dict:
+    return await asyncio.to_thread(detect_local_proxy)
 
 
 @router.post("/reveal")

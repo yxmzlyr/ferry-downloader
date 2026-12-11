@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import socket
 import threading
 import time
 import urllib.request
@@ -53,16 +54,42 @@ _EXTRACT_CACHE_TTL = 300.0
 _EXTRACT_CACHE: dict[tuple[str, str, str, str, bool], tuple[float, "Extraction"]] = {}
 
 
+_LOCAL_PROXY_CANDIDATES: tuple[tuple[int, str], ...] = (
+    (7897, "http"),
+    (7890, "http"),
+    (10809, "http"),
+    (7891, "http"),
+    (2080, "http"),
+    (10808, "socks5"),
+    (1080, "socks5"),
+    (1081, "socks5"),
+)
+
+
+def detect_local_proxy() -> dict[str, str | None]:
+    """自动识别本机代理：优先读取 Windows 系统代理，其次探测常见本地代理端口。"""
+    try:
+        proxies = urllib.request.getproxies()
+        sys_proxy = proxies.get("https") or proxies.get("http")
+        if sys_proxy:
+            return {"proxy": sys_proxy, "source": "system"}
+    except Exception:
+        pass
+    for port, scheme in _LOCAL_PROXY_CANDIDATES:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.08):
+                return {"proxy": f"{scheme}://127.0.0.1:{port}", "source": "local_port"}
+        except OSError:
+            continue
+    return {"proxy": None, "source": "none"}
+
+
 def _effective_proxy(proxy: str | None) -> str | None:
-    """用户未显式配置代理时，自动复用 Windows 系统代理（如 Clash/v2rayN）。"""
+    """用户未显式配置代理时，自动识别 Windows 系统代理或本地代理端口。"""
     text = str(proxy or "").strip()
     if text:
         return text
-    try:
-        proxies = urllib.request.getproxies()
-        return proxies.get("https") or proxies.get("http") or None
-    except Exception:
-        return None
+    return detect_local_proxy().get("proxy")
 
 
 @dataclass
@@ -242,12 +269,12 @@ def _extract_sync(
                 with yt_dlp.YoutubeDL(retry_opts) as ydl:
                     info = ydl.extract_info(url, download=False)
             except Exception as exc2:
-                return Extraction(ok=False, error=f"{type(exc2).__name__}: {exc2}")
+                return Extraction(ok=False, is_youtube=is_yt, error=f"{type(exc2).__name__}: {exc2}")
         else:
-            return Extraction(ok=False, error=f"{type(exc).__name__}: {exc}")
+            return Extraction(ok=False, is_youtube=is_yt, error=f"{type(exc).__name__}: {exc}")
 
     if not info:
-        return Extraction(ok=False, error="未提取到任何媒体信息")
+        return Extraction(ok=False, is_youtube=is_yt, error="未提取到任何媒体信息")
 
     # 播放列表只取第一项的信息会被 noplaylist 挡住，这里兜底
     if info.get("_type") == "playlist":
@@ -263,6 +290,22 @@ def _extract_sync(
     formats = [f for f in (info.get("formats") or []) if f.get("url")]
     qualities = _extract_qualities(formats)
     direct_url = info.get("url") or ""
+
+    # YouTube 链接在有 ffmpeg 时一律走 VideoTask（yt-dlp 内部下载 + 合并），
+    # 避免把 android_vr/ios 客户端绑定的 googlevideo.com 直链交给 httpx 探测导致 HTTP 403。
+    if is_yt and _FFMPEG:
+        return Extraction(
+            ok=False,
+            title=title,
+            needs_ffmpeg=True,
+            thumbnail=thumbnail,
+            duration=duration,
+            uploader=uploader,
+            qualities=qualities,
+            is_youtube=True,
+            used_guest=used_guest,
+            error="YouTube 视频将通过内置引擎下载并合并",
+        )
 
     # 单一直链没拿到时，尝试从 formats 里挑一个「音视频合一、可直接下载」的；
     # 若存在更高清的分离视频流且本机有 ffmpeg，则交给 VideoTask 走高画质合并。
@@ -360,8 +403,10 @@ async def try_extract(
                 _EXTRACT_CACHE.clear()
             _EXTRACT_CACHE[key] = (now, res)
         return res
-    except (asyncio.TimeoutError, Exception):  # noqa: BLE001 - 提取失败一律回退
-        return Extraction(ok=False)
+    except asyncio.TimeoutError:
+        return Extraction(ok=False, is_youtube=_is_youtube(url), error="视频页面解析超时，请检查代理或网络连接")
+    except Exception as exc:  # noqa: BLE001 - 提取失败一律回退
+        return Extraction(ok=False, is_youtube=_is_youtube(url), error=str(exc) or type(exc).__name__)
 
 
 @dataclass

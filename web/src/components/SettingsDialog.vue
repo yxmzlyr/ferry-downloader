@@ -43,13 +43,45 @@ function pickTheme(id) {
 
 const picking = ref(false);
 const pickingCookie = ref(false);
+const detectingProxy = ref(false);
+const detectedProxy = ref(null);
 const importing = ref(false);
+
+const proxyHint = computed(() => {
+  if (draft.proxy.trim()) return "已手动指定代理；留空可恢复每台电脑自动识别";
+  if (detectedProxy.value?.proxy) {
+    const src = detectedProxy.value.source === "system" ? "系统代理" : "本地端口";
+    return `自动识别已启用（${src}）：${detectedProxy.value.proxy}`;
+  }
+  return "留空即自动识别本机代理；开启梯子后点击「自动识别」即可";
+});
+
+async function runDetectProxy(notifyUser = false) {
+  detectingProxy.value = true;
+  try {
+    const res = await api.detectProxy();
+    detectedProxy.value = res;
+    if (notifyUser) {
+      if (res?.proxy) {
+        draft.proxy = "";
+        emit("notify", `已自动识别本机代理：${res.proxy}（留空即自动生效）`, "ok");
+      } else {
+        emit("notify", "未检测到系统代理或常见本地端口，请确认梯子已开启或手动填写", "info");
+      }
+    }
+  } catch (error) {
+    if (notifyUser) emit("notify", error.message || "代理检测失败", "bad");
+  } finally {
+    detectingProxy.value = false;
+  }
+}
 
 // 每次打开时同步一次最新设置并拉取更新状态
 onMounted(async () => {
   Object.assign(draft, {
     update_source: props.settings.update_source || draft.update_source,
   });
+  runDetectProxy(false);
   await refreshUpdate();
   pickedVersion.value = upd.value?.target || upd.value?.latest || "";
   if (props.focusUpdate && updateSectionRef.value) {
@@ -570,15 +602,24 @@ function save() {
         <div class="row">
           <div class="label">
             <span>代理</span>
-            <small>境外视频平台（YouTube / X 等）需走代理；保存后即时热生效</small>
+            <small>{{ proxyHint }}</small>
           </div>
-          <div class="control wide">
+          <div class="control wide" style="display: flex; gap: 6px; align-items: center;">
             <input
               v-model="draft.proxy"
               class="text"
               spellcheck="false"
-              placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+              :placeholder="detectedProxy?.proxy ? `自动识别：${detectedProxy.proxy}（留空即可）` : '留空自动识别，或手动填写 http://127.0.0.1:7890'"
             />
+            <button
+              type="button"
+              class="ghost"
+              style="flex: none;"
+              :disabled="detectingProxy"
+              @click="runDetectProxy(true)"
+            >
+              {{ detectingProxy ? "识别中…" : "自动识别" }}
+            </button>
           </div>
         </div>
       </section>
