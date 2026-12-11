@@ -55,6 +55,7 @@ async def probe(request: Request, payload: ProbeRequest) -> dict[str, Any]:
             proxy,
             cookie_file,
             youtube_guest,
+            direct_client=engine._direct_client,  # noqa: SLF001
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -84,6 +85,7 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
             cookie_file=str(settings.get("cookie_file") or "") or None,
             youtube_guest=bool(settings.get("youtube_guest", True)),
             quality=payload.quality,
+            direct_client=engine._direct_client,  # noqa: SLF001
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -17,7 +17,7 @@ from .feed import fetch_feed, match_keywords
 from .fsutil import remove_dir, remove_path
 from .hls_task import HlsTask
 from .http_task import HttpTask
-from .probe import build_headers
+from .probe import build_headers, is_direct_cn_host
 from .throttle import RateLimiter
 from . import updater
 from .torrent import TorrentEngine
@@ -42,6 +42,7 @@ class Engine:
         self._global = RateLimiter(int(settings_repo.get("global_speed_limit") or 0))
         self._torrent = TorrentEngine()
         self._client: httpx.AsyncClient | None = None
+        self._direct_client: httpx.AsyncClient | None = None
         self._current_proxy: str | None = None
         self._scheduler: asyncio.Task | None = None
         self._ticker: asyncio.Task | None = None
@@ -51,18 +52,25 @@ class Engine:
         self._running: set[asyncio.Task] = set()
 
     # ---------------------------------------------------------------- 启动/关闭
-    def _new_client(self, proxy: str | None) -> httpx.AsyncClient:
+    def _new_client(self, proxy: str | None, *, trust_env: bool = True) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             follow_redirects=True,
             timeout=httpx.Timeout(connect=20.0, read=60.0, write=30.0, pool=20.0),
             limits=httpx.Limits(max_connections=256, max_keepalive_connections=64),
             proxy=proxy,
+            trust_env=trust_env,
         )
+
+    def client_for(self, url: str) -> httpx.AsyncClient | None:
+        if self._direct_client is not None and is_direct_cn_host(url):
+            return self._direct_client
+        return self._client
 
     async def start(self) -> None:
         proxy = str(self._settings_repo.get("proxy") or "").strip() or None
         self._current_proxy = proxy
-        self._client = self._new_client(proxy)
+        self._client = self._new_client(proxy, trust_env=True)
+        self._direct_client = self._new_client(None, trust_env=False)
         self._repo.reset_stale()
         for record in self._repo.list():
             self._tasks[record["id"]] = self._build(record)
@@ -83,11 +91,13 @@ class Engine:
         self._torrent.shutdown()
         if self._client:
             await self._client.aclose()
+        if self._direct_client:
+            await self._direct_client.aclose()
 
     def _build(self, record: dict[str, Any]) -> BaseTask:
         common = {
             "repo": self._repo,
-            "client": self._client,
+            "client": self.client_for(record["url"]),
             "settings": self._settings_repo.all(),
             "global_limiter": self._global,
         }
@@ -246,7 +256,7 @@ class Engine:
         self._client = new_client
         self._current_proxy = new_proxy
         for task in self._tasks.values():
-            task._client = new_client  # noqa: SLF001
+            task._client = self.client_for(task.url)  # noqa: SLF001
 
         async def _close_later(client: httpx.AsyncClient) -> None:
             # 给正在传输中的分片短缓冲窗口，随后安全释放旧连接池

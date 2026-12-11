@@ -13,7 +13,7 @@ from .douyin import is_douyin
 from .errors import DownloadError
 from .extractor import try_extract
 from .hls import fetch_playlist
-from .probe import build_headers, probe_all, sanitize_filename
+from .probe import build_headers, is_direct_cn_host, probe_all, sanitize_filename
 from .resolver import resolve_page
 from . import lanzou  # noqa: F401  # 导入即把网盘解析器注册进 resolver
 
@@ -58,6 +58,25 @@ def filename_from_url(url: str) -> str:
     return unquote(name)[:120] or "download"
 
 
+async def _probe_with_direct_bypass(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    mirrors: list[str],
+    direct_client: httpx.AsyncClient | None = None,
+):
+    if is_direct_cn_host(url):
+        if direct_client is not None:
+            return await probe_all(direct_client, url, headers, mirrors)
+        async with httpx.AsyncClient(
+            follow_redirects=True,
+            trust_env=False,
+            timeout=httpx.Timeout(connect=20.0, read=60.0, write=30.0, pool=20.0),
+        ) as dc:
+            return await probe_all(dc, url, headers, mirrors)
+    return await probe_all(client, url, headers, mirrors)
+
+
 async def probe_link(
     client: httpx.AsyncClient,
     url: str,
@@ -67,6 +86,7 @@ async def probe_link(
     proxy: str | None = None,
     cookie_file: str | None = None,
     youtube_guest: bool = True,
+    direct_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """给前端预览用的探测结果，字段在三种类型间保持同名同义。"""
     # 视频页面链接：借 yt-dlp 提取，让预览直接显示真实标题/格式
@@ -155,8 +175,8 @@ async def probe_link(
                 }
             except DownloadError as exc:
                 raise DownloadError(f"视频页提取的流解析失败：{exc}") from exc
-        # 直链型：直接探测真实媒体地址
-        result = await probe_all(client, preview_url, headers, [])
+        # 直链型：直接探测真实媒体地址（国内 CDN 自动直连绕过海外代理）
+        result = await _probe_with_direct_bypass(client, preview_url, headers, [], direct_client)
         primary = result.primary
         return {
             "kind": "http",
@@ -227,7 +247,7 @@ async def probe_link(
     if cached and (now - cached[0]) < _PROBE_CACHE_TTL:
         return dict(cached[1])
 
-    result = await probe_all(client, url, headers, mirrors or [])
+    result = await _probe_with_direct_bypass(client, url, headers, mirrors or [], direct_client)
     primary = result.primary
     out = {
         "kind": "http",
@@ -267,6 +287,7 @@ async def build_record(
     cookie_file: str | None = None,
     youtube_guest: bool = True,
     quality: str | None = None,
+    direct_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     # 视频页面链接先借 yt-dlp 提取真实媒体地址；提取成功则复用现有 http/hls 引擎。
     # 提取失败/超时/非页面链接一律静默回退为普通直链，不影响原有能力。
@@ -345,7 +366,7 @@ async def build_record(
 
     kind = detect_kind(url)
     try:
-        profile = await probe_link(client, url, headers, mirrors)
+        profile = await probe_link(client, url, headers, mirrors, direct_client=direct_client)
     except DownloadError:
         raise
     except Exception as exc:  # 网络层异常统一转成可读的下载错误

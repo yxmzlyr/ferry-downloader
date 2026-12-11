@@ -22,6 +22,23 @@ _RESERVED = {
     *(f"LPT{i}" for i in range(1, 10)),
 }
 _CONTENT_RANGE = re.compile(r"bytes\s+\d+-\d+/(\d+|\*)")
+_DIRECT_CN_HOSTS = (
+    "douyin.com", "iesdouyin.com", "douyinvod.com", "douyinstatic.com",
+    "bytedance.com", "bytevcloud.com", "zjcdn.com", "snssdk.com", "amemv.com",
+    "bilibili.com", "b23.tv", "bilivideo.com", "bilivideo.cn", "hdslb.com", "acgvideo.com",
+    "kuaishou.com", "kwimgs.com", "yximgs.com",
+    "xiaohongshu.com", "xhslink.com", "xhscdn.com",
+    "weibo.com", "weibocdn.com",
+)
+
+
+def is_direct_cn_host(url: str) -> bool:
+    """国内主流视频平台与 CDN 域名直连，避免被系统海外代理节点拦截导致 ConnectError。"""
+    try:
+        host = urlparse(url).netloc.lower().split(":")[0]
+    except ValueError:
+        return False
+    return any(host == h or host.endswith(f".{h}") for h in _DIRECT_CN_HOSTS)
 
 
 @dataclass

@@ -1,10 +1,17 @@
 {
-  "version": "2.8.3",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.3/ferry-2.8.3.zip",
-  "sha256": "65e3326efc3d7b98cae82aaedc4b8e1141f68c82b611cfecc0a60940cdbd555f",
-  "notes": "新增抖音分享链接原生免登录解析（v.douyin.com / douyin.com 直出无水印高清视频与作者封面元数据，支持多线程分段加速）+ 原生 Win32 剪贴板快贴（彻底消除 WebView2 剪贴板权限弹窗）",
-  "size": 120112904,
+  "version": "2.8.4",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.4/ferry-2.8.4.zip",
+  "sha256": "51cb1b3d6a28e94c80c0063511753c48ebc96d709338d6a3df5ab5be845ccd78",
+  "notes": "修复开启梯子/系统代理时解析和下载抖音等国内视频 CDN 出现 ConnectError 的问题（国内视频 CDN 自动直连绕过海外代理，满速分段下载）",
+  "size": 120114410,
   "versions": [
+    {
+      "version": "2.8.4",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.4/ferry-2.8.4.zip",
+      "sha256": "51cb1b3d6a28e94c80c0063511753c48ebc96d709338d6a3df5ab5be845ccd78",
+      "notes": "修复开启梯子/系统代理时解析和下载抖音等国内视频 CDN 出现 ConnectError 的问题（国内视频 CDN 自动直连绕过海外代理，满速分段下载）",
+      "size": 120114410
+    },
     {
       "version": "2.8.3",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.3/ferry-2.8.3.zip",
