@@ -1,10 +1,17 @@
 {
-  "version": "2.8.2",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.2/ferry-2.8.2.zip",
-  "sha256": "c04e4a7c4f86b9e23c57ad75944f5fe11bacb752c18ef508651d3a3476cb2b75",
-  "notes": "修复桌面端「选择位置」与「选择文件」对话框点击无响应问题（修正 pywebview create_file_dialog 参数名与文件过滤器格式）",
-  "size": 120103732,
+  "version": "2.8.3",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.3/ferry-2.8.3.zip",
+  "sha256": "65e3326efc3d7b98cae82aaedc4b8e1141f68c82b611cfecc0a60940cdbd555f",
+  "notes": "新增抖音分享链接原生免登录解析（v.douyin.com / douyin.com 直出无水印高清视频与作者封面元数据，支持多线程分段加速）+ 原生 Win32 剪贴板快贴（彻底消除 WebView2 剪贴板权限弹窗）",
+  "size": 120112904,
   "versions": [
+    {
+      "version": "2.8.3",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.3/ferry-2.8.3.zip",
+      "sha256": "65e3326efc3d7b98cae82aaedc4b8e1141f68c82b611cfecc0a60940cdbd555f",
+      "notes": "新增抖音分享链接原生免登录解析（v.douyin.com / douyin.com 直出无水印高清视频与作者封面元数据，支持多线程分段加速）+ 原生 Win32 剪贴板快贴（彻底消除 WebView2 剪贴板权限弹窗）",
+      "size": 120112904
+    },
     {
       "version": "2.8.2",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.2/ferry-2.8.2.zip",

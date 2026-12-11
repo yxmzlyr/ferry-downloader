@@ -37,7 +37,14 @@ except Exception:
     _FFMPEG = None
 
 # 只在这些协议/站点形态下才值得尝试页面提取；纯直链直接跳过
-_PAGE_HINTS = ("watch", "video", "play", "/v/", "bilibili.com/video", "youtu.be", "youtube.com", "/ep")
+_PAGE_HINTS = (
+    "watch", "video", "play", "/v/", "/ep",
+    "bilibili.com", "b23.tv",
+    "youtu.be", "youtube.com",
+    "douyin.com", "iesdouyin.com", "v.douyin.com",
+    "kuaishou.com", "xiaohongshu.com", "xhslink.com",
+    "tiktok.com", "weibo.com", "x.com", "twitter.com", "instagram.com",
+)
 _YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com", "music.youtube.com")
 _AUTH_ERROR_MARKERS = (
     "sign in",
@@ -379,19 +386,41 @@ async def try_extract(
 
     返回 ok=False 时调用方应把 url 当作普通直链继续处理。
     """
-    if not _HAS_YTDLP:
-        return Extraction(ok=False)
-    if not _looks_like_page(url):
-        return Extraction(ok=False)
-    if not _supports(url):
-        return Extraction(ok=False)
-
     eff_proxy = _effective_proxy(proxy)
     key = (url.strip(), cookies_browser or "", eff_proxy or "", cookie_file or "", bool(youtube_guest))
     now = time.monotonic()
     cached = _EXTRACT_CACHE.get(key)
     if cached and (now - cached[0]) < _EXTRACT_CACHE_TTL:
         return cached[1]
+
+    from .douyin import extract_douyin, is_douyin
+
+    if is_douyin(url):
+        dy = await extract_douyin(url)
+        if dy.get("ok"):
+            res = Extraction(
+                ok=True,
+                url=str(dy["url"]),
+                filename=str(dy.get("filename") or "douyin.mp4"),
+                headers=dict(dy.get("headers") or {}),
+                kind="http",
+                title=str(dy.get("title") or ""),
+                thumbnail=str(dy.get("thumbnail") or ""),
+                duration=float(dy.get("duration") or 0),
+                uploader=str(dy.get("uploader") or ""),
+            )
+            if len(_EXTRACT_CACHE) >= 64:
+                _EXTRACT_CACHE.clear()
+            _EXTRACT_CACHE[key] = (now, res)
+            return res
+        return Extraction(ok=False, error=str(dy.get("error") or "抖音视频解析失败"))
+
+    if not _HAS_YTDLP:
+        return Extraction(ok=False)
+    if not _looks_like_page(url):
+        return Extraction(ok=False)
+    if not _supports(url):
+        return Extraction(ok=False)
 
     try:
         res = await asyncio.wait_for(

@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import httpx
 
 from ..store.repo import TaskRepo
+from .douyin import is_douyin
 from .errors import DownloadError
 from .extractor import try_extract
 from .hls import fetch_playlist
@@ -100,8 +101,9 @@ async def probe_link(
             "used_guest": extracted.used_guest,
             "note": note,
         }
-    if not extracted.ok and extracted.is_youtube and extracted.error:
-        raise DownloadError(f"YouTube 解析失败：{extracted.error}")
+    if not extracted.ok and extracted.error and (extracted.is_youtube or is_douyin(url)):
+        prefix = "YouTube 解析失败" if extracted.is_youtube else "抖音解析失败"
+        raise DownloadError(f"{prefix}：{extracted.error}")
     # 网盘 / 中转页解析（可插拔）；未命中或失败一律静默回退，不影响直链
     resolved = await resolve_page(client, url, headers)
     resolved_name = ""
@@ -129,6 +131,10 @@ async def probe_link(
         resolved_name = resolved.filename or resolved.title
     if extracted.ok:
         preview_url = extracted.url
+        if extracted.headers:
+            merged = dict(headers)
+            merged.update(extracted.headers)
+            headers = merged
         if preview_url.lower().endswith((".m3u8", ".m3u")) or extracted.kind == "hls":
             try:
                 playlist = await fetch_playlist(client, preview_url, headers)

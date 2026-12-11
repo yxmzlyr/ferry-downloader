@@ -160,7 +160,23 @@ function reset() {
 
 async function pasteClipboard() {
   try {
-    const raw = await navigator.clipboard.readText();
+    let raw = "";
+    const bridge = window.pywebview?.api;
+    if (bridge?.read_clipboard) {
+      const res = await bridge.read_clipboard();
+      raw = res?.text || "";
+    }
+    if (!raw) {
+      try {
+        const res = await api.readClipboard();
+        raw = res?.text || "";
+      } catch {
+        raw = "";
+      }
+    }
+    if (!raw && navigator.clipboard?.readText) {
+      raw = await navigator.clipboard.readText();
+    }
     const found = extractUrls(raw);
     if (!found.length) {
       emit("notify", "剪贴板里没有识别到有效下载链接", "info");

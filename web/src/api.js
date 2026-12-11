@@ -36,6 +36,7 @@ export const api = {
   patchSettings: (patch) => request("/api/settings", { method: "PATCH", body: patch }),
   overview: () => request("/api/system/overview"),
   detectProxy: () => request("/api/system/detect-proxy", { method: "POST" }),
+  readClipboard: () => request("/api/system/clipboard"),
   reveal: (path) => request("/api/system/reveal", { method: "POST", body: { path } }),
   openFile: (path) => request("/api/system/open", { method: "POST", body: { path } }),
   pickFolder: (initial) => request("/api/system/pick-folder", { method: "POST", body: { initial } }),
