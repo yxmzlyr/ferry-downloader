@@ -1,10 +1,17 @@
 {
-  "version": "2.8.5",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.5/ferry-2.8.5.zip",
-  "sha256": "4e8572151f7fcc24b8cf49a76e14ccc005356d10b6f1bc4def9cbe642ae565da",
-  "notes": "修复点击已完成任务「打开所在目录」按钮无法跳转到含空格/Emoji/特殊字符文件位置的问题（改用 Windows 原生 SHOpenFolderAndSelectItems 精确定位并选中文件）",
-  "size": 120116047,
+  "version": "2.8.6",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.6/ferry-2.8.6.zip",
+  "sha256": "d8f14a90bf0421d79f23ba011518cbbbbd62870e19d7de42c2f9879b1293e0d6",
+  "notes": "自更新全面支持国内免梯子自动加速：内置多路国内直连镜像自动切换（gh-proxy / hk.gh-proxy / jsDelivr）+ 跨镜像断点续传 + SHA-256 严格校验，不开代理也能直接检查并下载更新",
+  "size": 120117180,
   "versions": [
+    {
+      "version": "2.8.6",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.6/ferry-2.8.6.zip",
+      "sha256": "d8f14a90bf0421d79f23ba011518cbbbbd62870e19d7de42c2f9879b1293e0d6",
+      "notes": "自更新全面支持国内免梯子自动加速：内置多路国内直连镜像自动切换（gh-proxy / hk.gh-proxy / jsDelivr）+ 跨镜像断点续传 + SHA-256 严格校验，不开代理也能直接检查并下载更新",
+      "size": 120117180
+    },
     {
       "version": "2.8.5",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.5/ferry-2.8.5.zip",

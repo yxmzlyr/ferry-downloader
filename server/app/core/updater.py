@@ -46,6 +46,36 @@ GATEWAY_ERRORS = {
 RETRY_STATUS = {502, 503, 504}
 # 下载/检查都可能踩到的瞬时故障：超时、连接重置、DNS 抖动
 RETRY_ERRORS = (httpx.TimeoutException, httpx.TransportError)
+_RAW_GH_RE = re.compile(r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
+
+
+def _manifest_candidates(source: str) -> list[str]:
+    """GitHub raw 清单自动附加国内直连镜像，不开代理也能检查更新。"""
+    m = _RAW_GH_RE.match(source.strip())
+    if not m:
+        return [source]
+    owner, repo, branch, path = m.groups()
+    return [
+        f"https://gh-proxy.com/{source}",
+        f"https://hk.gh-proxy.com/{source}",
+        f"https://gh-proxy.org/{source}",
+        source,
+        f"https://fastly.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}",
+        f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}",
+    ]
+
+
+def _release_candidates(url: str) -> list[str]:
+    """GitHub Releases 更新包自动附加国内加速节点，支持跨镜像断点续传。"""
+    clean = url.strip()
+    if clean.startswith("https://github.com/"):
+        return [
+            f"https://hk.gh-proxy.com/{clean}",
+            f"https://gh-proxy.com/{clean}",
+            f"https://gh-proxy.org/{clean}",
+            clean,
+        ]
+    return [clean]
 
 STATE: dict[str, Any] = {
     "stage": "idle", "progress": 0, "latest": None,
@@ -152,21 +182,31 @@ async def _fetch_manifest(source: str, client: httpx.AsyncClient | None) -> dict
             raise FileNotFoundError(f"清单文件不存在：{local}")
         return json.loads(local.read_text("utf-8"))
     assert client is not None
-    response = await _get_with_retry(client, source)
-    response.raise_for_status()
-    body = response.text or ""
-    content_type = (response.headers.get("content-type") or "").lower()
-    head = body.lstrip()[:1]
-    if head != "{":
-        # 网关错误页 / 登录页 / 空响应——不是清单，报错要说清楚，别甩 JSONDecodeError
-        snippet = re.sub(r"\s+", " ", body.strip())[:120]
-        raise ValueError(
-            f"更新的地址返回的不是 JSON 清单（content-type={content_type or '未知'}）：{snippet}"
-        )
-    manifest = json.loads(body)
-    if not isinstance(manifest, dict):
-        raise ValueError("更新清单必须是 JSON 对象")
-    return manifest
+    candidates = _manifest_candidates(source)
+    per_timeout = 6.0 if len(candidates) > 1 else 10.0
+    per_attempts = 1 if len(candidates) > 1 else 2
+    last_exc: Exception | None = None
+    for cand in candidates:
+        try:
+            response = await _get_with_retry(client, cand, timeout=per_timeout, attempts=per_attempts)
+            response.raise_for_status()
+            body = response.text or ""
+            content_type = (response.headers.get("content-type") or "").lower()
+            head = body.lstrip()[:1]
+            if head != "{":
+                snippet = re.sub(r"\s+", " ", body.strip())[:120]
+                raise ValueError(
+                    f"更新的地址返回的不是 JSON 清单（content-type={content_type or '未知'}）：{snippet}"
+                )
+            manifest = json.loads(body)
+            if not isinstance(manifest, dict):
+                raise ValueError("更新清单必须是 JSON 对象")
+            return manifest
+        except Exception as exc:
+            last_exc = exc
+            continue
+    assert last_exc is not None
+    raise last_exc
 
 
 def resolve_url(url: str, source: str) -> str:
@@ -241,7 +281,7 @@ async def check(source: str, client: httpx.AsyncClient) -> dict[str, Any]:
     except RETRY_ERRORS as exc:
         STATE.update(
             stage="idle",
-            error=f"无法连接更新源（{type(exc).__name__}），请检查网络或在「代理」中配置本地代理",
+            error=f"无法连接更新源与内置国内镜像（{type(exc).__name__}），请检查网络连接",
         )
         return status()
     except FileNotFoundError as exc:
@@ -328,13 +368,15 @@ async def _download_remote(
     url: str,
     part: Path,
     expected_total: int,
-    attempts: int = 6,
+    attempts: int = 8,
 ) -> None:
-    """支持 HTTP Range 断点续传与断线自动重试的流式下载。"""
-    timeout = httpx.Timeout(connect=20, read=60, write=60, pool=20)
+    """支持多镜像轮询 + HTTP Range 断点续传与断线自动重试的流式下载。"""
+    timeout = httpx.Timeout(connect=12, read=45, write=60, pool=20)
+    candidates = _release_candidates(url)
     last_error: Exception | None = None
 
     for attempt in range(attempts):
+        cand_url = candidates[attempt % len(candidates)]
         done = part.stat().st_size if part.exists() else 0
         if expected_total > 0 and done >= expected_total:
             STATE["progress"] = 99
@@ -343,7 +385,7 @@ async def _download_remote(
         headers = {"Range": f"bytes={done}-"} if done > 0 else {}
         try:
             async with client.stream(
-                "GET", url, headers=headers, timeout=timeout, follow_redirects=True
+                "GET", cand_url, headers=headers, timeout=timeout, follow_redirects=True
             ) as response:
                 if response.status_code == 416 and done > 0:
                     if expected_total > 0 and done >= expected_total:
@@ -357,7 +399,7 @@ async def _download_remote(
                     last_error = httpx.HTTPStatusError(
                         _status_error(response), request=response.request, response=response
                     )
-                    await asyncio.sleep(min(8.0, 1.0 * (2**attempt)))
+                    await asyncio.sleep(min(5.0, 0.8 * (1.5**attempt)))
                     continue
 
                 response.raise_for_status()
@@ -388,7 +430,7 @@ async def _download_remote(
             last_error = exc
             if attempt >= attempts - 1:
                 raise
-            await asyncio.sleep(min(8.0, 1.0 * (2**attempt)))
+            await asyncio.sleep(min(5.0, 0.8 * (1.5**attempt)))
 
     if last_error:
         raise last_error
