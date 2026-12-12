@@ -1,10 +1,17 @@
 {
-  "version": "2.8.4",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.4/ferry-2.8.4.zip",
-  "sha256": "51cb1b3d6a28e94c80c0063511753c48ebc96d709338d6a3df5ab5be845ccd78",
-  "notes": "修复开启梯子/系统代理时解析和下载抖音等国内视频 CDN 出现 ConnectError 的问题（国内视频 CDN 自动直连绕过海外代理，满速分段下载）",
-  "size": 120114410,
+  "version": "2.8.5",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.5/ferry-2.8.5.zip",
+  "sha256": "4e8572151f7fcc24b8cf49a76e14ccc005356d10b6f1bc4def9cbe642ae565da",
+  "notes": "修复点击已完成任务「打开所在目录」按钮无法跳转到含空格/Emoji/特殊字符文件位置的问题（改用 Windows 原生 SHOpenFolderAndSelectItems 精确定位并选中文件）",
+  "size": 120116047,
   "versions": [
+    {
+      "version": "2.8.5",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.5/ferry-2.8.5.zip",
+      "sha256": "4e8572151f7fcc24b8cf49a76e14ccc005356d10b6f1bc4def9cbe642ae565da",
+      "notes": "修复点击已完成任务「打开所在目录」按钮无法跳转到含空格/Emoji/特殊字符文件位置的问题（改用 Windows 原生 SHOpenFolderAndSelectItems 精确定位并选中文件）",
+      "size": 120116047
+    },
     {
       "version": "2.8.4",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.4/ferry-2.8.4.zip",

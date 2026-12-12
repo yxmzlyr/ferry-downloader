@@ -160,7 +160,7 @@ onBeforeUnmount(() => clearTimeout(timer));
         <button v-if="done" class="act" type="button" title="打开文件" @click="emit('open', task.path)">
           <AppIcon name="file" :size="13" />
         </button>
-        <button v-if="done" class="act" type="button" title="打开所在目录" @click="emit('reveal', task.path)">
+        <button v-if="done" class="act" type="button" title="打开所在目录" @click="emit('reveal', task.path || task.directory)">
           <AppIcon name="folder" :size="13" />
         </button>
         <button

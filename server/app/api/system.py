@@ -92,7 +92,15 @@ def _read_windows_clipboard() -> str:
 
 @router.post("/reveal")
 async def reveal(payload: dict) -> dict:
-    target = _existing(payload.get("path"))
+    text = str(payload.get("path") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="缺少路径")
+    target = Path(text).expanduser()
+    if not target.exists():
+        if target.parent.exists():
+            target = target.parent
+        else:
+            raise HTTPException(status_code=404, detail="路径不存在")
     reveal_path(target)
     return {"ok": True}
 
