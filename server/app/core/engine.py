@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -22,6 +23,7 @@ from .throttle import RateLimiter
 from . import updater
 from .torrent import TorrentEngine
 from .torrent_task import TorrentTask
+from .url_policy import validate_public_http_url
 from .video_task import VideoTask
 
 MAX_TASKS_IN_SNAPSHOT = 512  # 单帧最多推送的任务数，避免前端被超大列表拖慢
@@ -50,6 +52,16 @@ class Engine:
         self._update: asyncio.Task | None = None
         self._queued: set[str] = set()
         self._running: set[asyncio.Task] = set()
+        self._stopping = False
+        self._progress_saved: dict[str, tuple[int, float]] = {}
+        self._recent_errors: deque[dict[str, Any]] = deque(maxlen=32)
+        self._task_builders = {
+            "torrent": lambda record, common: TorrentTask(record, torrent_engine=self._torrent, **common),
+            "hls": lambda record, common: HlsTask(record, **common),
+            "video": lambda record, common: VideoTask(record, **common),
+            "browser": lambda record, common: BrowserTask(record, **common),
+            "http": lambda record, common: HttpTask(record, **common),
+        }
 
     # ---------------------------------------------------------------- 启动/关闭
     def _new_client(self, proxy: str | None, *, trust_env: bool = True) -> httpx.AsyncClient:
@@ -67,6 +79,7 @@ class Engine:
         return self._client
 
     async def start(self) -> None:
+        self._stopping = False
         proxy = str(self._settings_repo.get("proxy") or "").strip() or None
         self._current_proxy = proxy
         self._client = self._new_client(proxy, trust_env=True)
@@ -80,14 +93,39 @@ class Engine:
         self._update = asyncio.create_task(self._auto_update(), name="auto-update")
 
     async def stop(self) -> None:
+        if self._stopping:
+            return
+        self._stopping = True
+        # Stop producers first. The scheduler is cancelled and joined before
+        # task runners are asked to persist their final checkpoints.
         for handle in (self._scheduler, self._ticker, self._feeds, self._update):
             if handle:
                 handle.cancel()
-        for runner in list(self._running):
-            runner.cancel()
+        handles = [h for h in (self._scheduler, self._ticker, self._feeds, self._update) if h]
+        if handles:
+            await asyncio.gather(*handles, return_exceptions=True)
         for task in list(self._tasks.values()):
             if task.active:
-                await task.shutdown()
+                try:
+                    await asyncio.wait_for(task.shutdown(), timeout=8)
+                except asyncio.TimeoutError:
+                    if task._runner and not task._runner.done():
+                        task._runner.cancel()
+                    task.stop.set()
+                    task.status = "paused"
+                    try:
+                        task._persist(status="paused", downloaded=task.downloaded)
+                    except Exception as exc:
+                        self._record_error("shutdown-persist", exc)
+                except Exception:
+                    continue
+        runners = list(self._running)
+        if runners:
+            done, pending = await asyncio.wait(runners, timeout=5)
+            for runner in pending:
+                runner.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         self._torrent.shutdown()
         if self._client:
             await self._client.aclose()
@@ -102,15 +140,17 @@ class Engine:
             "global_limiter": self._global,
         }
         kind = record.get("kind") or "http"
-        if kind == "torrent":
-            return TorrentTask(record, torrent_engine=self._torrent, **common)  # type: ignore[arg-type]
-        if kind == "hls":
-            return HlsTask(record, **common)  # type: ignore[arg-type]
-        if kind == "video":
-            return VideoTask(record, **common)  # type: ignore[arg-type]
-        if kind == "browser":
-            return BrowserTask(record, **common)  # type: ignore[arg-type]
-        return HttpTask(record, **common)  # type: ignore[arg-type]
+        builder = self._task_builders.get(kind, self._task_builders["http"])
+        return builder(record, common)  # type: ignore[return-value]
+
+    def register_task_builder(
+        self, kind: str, builder: Callable[[dict[str, Any], dict[str, Any]], BaseTask]
+    ) -> None:
+        """Register a task implementation while preserving FIFO scheduling."""
+        normalized = kind.strip().lower()
+        if not normalized or normalized in self._task_builders:
+            raise ValueError("任务类型为空或已注册")
+        self._task_builders[normalized] = builder
 
     # ---------------------------------------------------------------- 基础访问
     @property
@@ -133,8 +173,30 @@ class Engine:
     def settings(self) -> dict[str, Any]:
         return self._settings_repo.all()
 
+    def diagnostics(self) -> dict[str, Any]:
+        loops = {
+            name: bool(handle and not handle.done())
+            for name, handle in (("scheduler", self._scheduler), ("ticker", self._ticker),
+                                 ("feeds", self._feeds), ("update", self._update))
+        }
+        return {
+            "stopping": self._stopping,
+            "queue_size": self._queue.qsize(),
+            "queued_ids": len(self._queued),
+            "running_slots": len(self._running),
+            "max_concurrent_tasks": int(self._settings_repo.get("max_concurrent_tasks") or 1),
+            "background_loops": loops,
+            "recent_errors": list(self._recent_errors),
+        }
+
+    def _record_error(self, component: str, error: Exception) -> None:
+        self._recent_errors.append({"time": time.time(), "component": component,
+                                    "type": type(error).__name__})
+
     # ---------------------------------------------------------------- 任务操作
     def create(self, record: dict[str, Any], autostart: bool = True) -> BaseTask:
+        if self._stopping:
+            raise RuntimeError("下载引擎正在关闭")
         task = self._build(record)
         self._tasks[task.id] = task
         if autostart and self._settings_repo.get("auto_start"):
@@ -148,6 +210,8 @@ class Engine:
         return self._tasks.get(task_id)
 
     def enqueue(self, task_id: str) -> None:
+        if self._stopping:
+            return
         if task_id in self._queued:
             return
         task = self._tasks.get(task_id)
@@ -188,8 +252,15 @@ class Engine:
         if task:
             task.dispose(delete_files)
             remove_dir(task.workspace)
-            if delete_files and task.kind != "torrent" and task.final_path:
-                remove_path(task.final_path)
+            if delete_files and task.kind != "torrent":
+                candidate = task.final_path or (task.directory / task.filename)
+                try:
+                    root = task.directory.resolve(strict=True)
+                    resolved = candidate.resolve(strict=True)
+                    if resolved.is_file() and resolved.parent == root:
+                        remove_path(candidate)
+                except (OSError, RuntimeError):
+                    pass
         self._repo.delete(task_id)
 
     async def pause_all(self) -> int:
@@ -264,8 +335,8 @@ class Engine:
                 await asyncio.sleep(2.0)
             try:
                 await client.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                self._record_error("old-http-client", exc)
 
         asyncio.create_task(_close_later(old_client), name="close-old-http-client")
         return True
@@ -277,6 +348,8 @@ class Engine:
             self._queued.discard(task_id)
             while len(self._running) >= int(self._settings_repo.get("max_concurrent_tasks") or 1):
                 await asyncio.sleep(0.2)
+                if self._stopping:
+                    return
             task = self._tasks.get(task_id)
             # 排队期间可能已被暂停/取消/删除：只启动仍处于 queued 的任务
             if not task or task.status != "queued":
@@ -296,8 +369,8 @@ class Engine:
                 await self.poll_subscriptions()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                self._record_error("rss-poll", exc)
             await asyncio.sleep(60)
 
     async def poll_subscriptions(self) -> None:
@@ -338,6 +411,7 @@ class Engine:
             if not target:
                 continue
             try:
+                target = await validate_public_http_url(target)
                 record = await build_record(
                     self._repo,
                     client=self.client,
@@ -353,7 +427,8 @@ class Engine:
                 )
                 self.create(record, autostart=True)
                 created += 1
-            except Exception:
+            except Exception as exc:
+                self._record_error("rss-item", exc)
                 continue
 
         # 保留足够的去重窗口：过小会让首次基线里较早的条目在下一轮被当成新条目
@@ -396,8 +471,8 @@ class Engine:
                 self._broadcast(self.snapshot())
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                self._record_error("auto-update", exc)
 
     # ---------------------------------------------------------------- 采样与广播
     async def _tick_loop(self) -> None:
@@ -416,9 +491,13 @@ class Engine:
                 self._persist_progress()
 
     def _persist_progress(self) -> None:
+        now = time.monotonic()
         for task in self._tasks.values():
             if task.active:
-                self._repo.update(task.id, downloaded=task.downloaded)
+                previous, saved_at = self._progress_saved.get(task.id, (-1, 0.0))
+                if task.downloaded != previous and (task.downloaded - previous >= 1024 * 1024 or now - saved_at >= 4):
+                    self._repo.update(task.id, downloaded=task.downloaded)
+                    self._progress_saved[task.id] = (task.downloaded, now)
 
     def snapshot(self) -> dict[str, Any]:
         tasks = sorted(self._tasks.values(), key=lambda item: item.created_at, reverse=True)

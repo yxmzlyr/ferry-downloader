@@ -8,12 +8,26 @@ import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
-from ..config import APP_VERSION
+from ..config import APP_VERSION, DATA_DIR
 from ..core.extractor import detect_local_proxy
 from ..core.osopen import open_path, reveal_path
 
 router = APIRouter(prefix="/api/system", tags=["system"])
+
+
+class PathRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class PickFolderRequest(BaseModel):
+    initial: str = Field(default="", max_length=4096)
+
+
+class PickFileRequest(BaseModel):
+    initial: str = Field(default="", max_length=4096)
+    patterns: str = Field(default="*.txt", max_length=256)
 
 
 @router.get("/ping")
@@ -33,6 +47,26 @@ async def overview(request: Request) -> dict:
         "download_dir": str(directory),
         "disk": {"total": usage.total, "free": usage.free},
         "detected_proxy": detect_local_proxy(),
+    }
+
+
+@router.get("/health")
+async def health(request: Request) -> dict:
+    """本机诊断信息，不包含任务 URL、Cookie 或代理凭据。"""
+    engine = request.app.state.engine
+    try:
+        database_ok = await asyncio.to_thread(engine.repo._db.health)  # noqa: SLF001
+    except Exception:
+        database_ok = False
+    data_ok = DATA_DIR.exists() and os.access(DATA_DIR, os.W_OK)
+    diagnostics = engine.diagnostics()
+    loops_ok = all(diagnostics["background_loops"].values()) and not diagnostics["stopping"]
+    return {
+        "ok": database_ok and data_ok and loops_ok,
+        "version": APP_VERSION,
+        "database": "ok" if database_ok else "error",
+        "data_directory": "writable" if data_ok else "unavailable",
+        "engine": diagnostics,
     }
 
 
@@ -91,8 +125,8 @@ def _read_windows_clipboard() -> str:
 
 
 @router.post("/reveal")
-async def reveal(payload: dict) -> dict:
-    text = str(payload.get("path") or "").strip()
+async def reveal(payload: PathRequest) -> dict:
+    text = payload.path.strip()
     if not text:
         raise HTTPException(status_code=400, detail="缺少路径")
     target = Path(text).expanduser()
@@ -106,8 +140,8 @@ async def reveal(payload: dict) -> dict:
 
 
 @router.post("/open")
-async def open_file(payload: dict) -> dict:
-    target = _existing(payload.get("path"))
+async def open_file(payload: PathRequest) -> dict:
+    target = _existing(payload.path)
     if not target.is_file():
         raise HTTPException(status_code=400, detail="该路径不是文件")
     open_path(target)
@@ -132,8 +166,8 @@ async def quit_app(request: Request) -> dict:
 
 
 @router.post("/pick-folder")
-async def pick_folder(payload: dict) -> dict:
-    initial = str(payload.get("initial") or "")
+async def pick_folder(payload: PickFolderRequest) -> dict:
+    initial = payload.initial
     try:
         chosen = await asyncio.to_thread(_ask_directory, initial)
     except Exception as exc:  # 无 GUI 环境时让前端退回手动输入
@@ -142,9 +176,9 @@ async def pick_folder(payload: dict) -> dict:
 
 
 @router.post("/pick-file")
-async def pick_file(payload: dict) -> dict:
-    initial = str(payload.get("initial") or "")
-    patterns = str(payload.get("patterns") or "*.txt")
+async def pick_file(payload: PickFileRequest) -> dict:
+    initial = payload.initial
+    patterns = payload.patterns
     try:
         chosen = await asyncio.to_thread(_ask_file, initial, patterns)
     except Exception as exc:

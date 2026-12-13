@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -57,6 +58,18 @@ def create_app() -> FastAPI:
         if request.method in WRITE_METHODS and request.url.path.startswith("/api/"):
             if request.headers.get("x-duocheng-client") != "1":
                 return JSONResponse({"detail": "缺少客户端标识"}, status_code=403)
+            if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+                return JSONResponse({"detail": "拒绝跨站本地请求"}, status_code=403)
+            origin = request.headers.get("origin")
+            if origin and origin != "null":
+                try:
+                    parsed = urlsplit(origin)
+                    if parsed.scheme not in {"http", "https"} or parsed.hostname not in {
+                        "localhost", "127.0.0.1", "::1"
+                    }:
+                        return JSONResponse({"detail": "请求来源不是本机应用"}, status_code=403)
+                except ValueError:
+                    return JSONResponse({"detail": "请求来源无效"}, status_code=403)
         response = await call_next(request)
         # 启动页来自 about:blank（origin=null），只有这个探针需要允许跨源读取。
         # 它不带任何数据，仅回答「服务起来了没」。

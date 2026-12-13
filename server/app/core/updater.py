@@ -15,6 +15,7 @@ v1（只有顶层四个字段）同样兼容。
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ from urllib.parse import unquote, urljoin, urlparse, urlunparse
 import httpx
 
 from ..config import APP_VERSION, DATA_DIR
+from .url_policy import validate_public_http_url
 
 STAGING = DATA_DIR / "update"
 FIELDS = (
@@ -46,6 +48,7 @@ GATEWAY_ERRORS = {
 RETRY_STATUS = {502, 503, 504}
 # 下载/检查都可能踩到的瞬时故障：超时、连接重置、DNS 抖动
 RETRY_ERRORS = (httpx.TimeoutException, httpx.TransportError)
+MAX_UPDATE_BYTES = 512 * 1024 * 1024
 _RAW_GH_RE = re.compile(r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
 
 
@@ -76,6 +79,24 @@ def _release_candidates(url: str) -> list[str]:
             clean,
         ]
     return [clean]
+
+
+@asynccontextmanager
+async def _public_stream(client: httpx.AsyncClient, url: str, **kwargs):
+    """Stream an update URL while validating each redirect destination."""
+    current = await validate_public_http_url(url)
+    for hop in range(6):
+        await validate_public_http_url(current)
+        async with client.stream("GET", current, follow_redirects=False, **kwargs) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location or hop == 5:
+                    raise ValueError("更新包重定向次数过多或目标无效")
+                current = urljoin(current, location)
+                continue
+            yield response
+            return
+    raise ValueError("更新包重定向次数过多")
 
 STATE: dict[str, Any] = {
     "stage": "idle", "progress": 0, "latest": None,
@@ -144,7 +165,29 @@ async def _get_with_retry(
     last_error: Exception | None = None
     for index in range(attempts):
         try:
-            response = await client.get(url, timeout=timeout, follow_redirects=True)
+            current = await validate_public_http_url(url)
+            for hop in range(6):
+                await validate_public_http_url(current)
+                async with client.stream("GET", current, timeout=timeout, follow_redirects=False) as streamed:
+                    if streamed.is_redirect:
+                        location = streamed.headers.get("location")
+                        if not location or hop == 5:
+                            raise ValueError("更新清单重定向次数过多或目标无效")
+                        current = urljoin(current, location)
+                        continue
+                    declared = int(streamed.headers.get("content-length") or 0)
+                    if declared > 2 * 1024 * 1024:
+                        raise ValueError("更新清单超过 2 MB 限制")
+                    body = bytearray()
+                    async for chunk in streamed.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > 2 * 1024 * 1024:
+                            raise ValueError("更新清单超过 2 MB 限制")
+                    response = httpx.Response(
+                        streamed.status_code, headers=streamed.headers, content=bytes(body),
+                        request=streamed.request,
+                    )
+                    break
             if response.status_code not in RETRY_STATUS or index == attempts - 1:
                 return response
         except RETRY_ERRORS as exc:
@@ -384,9 +427,7 @@ async def _download_remote(
 
         headers = {"Range": f"bytes={done}-"} if done > 0 else {}
         try:
-            async with client.stream(
-                "GET", cand_url, headers=headers, timeout=timeout, follow_redirects=True
-            ) as response:
+            async with _public_stream(client, cand_url, headers=headers, timeout=timeout) as response:
                 if response.status_code == 416 and done > 0:
                     if expected_total > 0 and done >= expected_total:
                         STATE["progress"] = 99
@@ -415,11 +456,15 @@ async def _download_remote(
 
                 if total:
                     STATE["progress"] = min(99, int(done / total * 100))
+                if done > MAX_UPDATE_BYTES or (total and total > MAX_UPDATE_BYTES):
+                    raise ValueError("更新包超过 512 MB 安全限制")
 
                 with open(part, mode) as handle:
                     async for chunk in response.aiter_bytes(256 * 1024):
                         handle.write(chunk)
                         done += len(chunk)
+                        if done > MAX_UPDATE_BYTES:
+                            raise ValueError("更新包超过 512 MB 安全限制")
                         if total:
                             STATE["progress"] = min(99, int(done / total * 100))
 

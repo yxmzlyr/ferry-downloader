@@ -154,6 +154,10 @@ class BaseTask:
         self._runner = asyncio.create_task(self._run(), name=f"task-{self.id}")
 
     async def pause(self) -> None:
+        if self.status in ("done", "error", "cancelled", "paused") and not (
+            self._runner and not self._runner.done()
+        ):
+            return
         self.stop.set()
         await self._join()
         if self.status != "done":
@@ -161,6 +165,8 @@ class BaseTask:
             self._persist(status="paused", downloaded=self._downloaded)
 
     async def cancel(self) -> None:
+        if self.status == "done":
+            return
         self.stop.set()
         await self._join()
         self.status = "cancelled"

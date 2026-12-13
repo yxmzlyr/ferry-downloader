@@ -61,8 +61,9 @@ class Database:
     def __init__(self, path: Path = DB_PATH) -> None:
         self._path = path
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.executescript(SCHEMA)
@@ -108,4 +109,9 @@ class Database:
 
     def close(self) -> None:
         with self._lock:
+            self._conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
             self._conn.close()
+
+    def health(self) -> bool:
+        with self._lock:
+            return self._conn.execute("SELECT 1").fetchone()[0] == 1

@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..core import updater
 
@@ -14,19 +14,19 @@ router = APIRouter(prefix="/api/update", tags=["update"])
 
 
 class ImportRequest(BaseModel):
-    path: str
+    path: str = Field(min_length=1, max_length=4096)
 
 
 class DownloadRequest(BaseModel):
-    version: str | None = None
+    version: str | None = Field(default=None, max_length=64)
 
 
 class PickRequest(BaseModel):
-    version: str
+    version: str = Field(min_length=1, max_length=64)
 
 
 class CheckRequest(BaseModel):
-    source: str | None = None
+    source: str | None = Field(default=None, max_length=8192)
 
 
 @router.get("")

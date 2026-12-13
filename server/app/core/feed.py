@@ -5,8 +5,13 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
 import httpx
+from urllib.parse import urljoin
 
 from .errors import DownloadError
+from .url_policy import validate_public_http_url
+
+MAX_FEED_BYTES = 2 * 1024 * 1024
+MAX_REDIRECTS = 5
 
 
 @dataclass
@@ -92,7 +97,31 @@ def match_keywords(title: str, keywords: str) -> bool:
 async def fetch_feed(
     client: httpx.AsyncClient, url: str, headers: dict[str, str] | None = None
 ) -> list[FeedItem]:
-    response = await client.get(url, headers=headers or {})
-    if response.status_code >= 400:
-        raise DownloadError(f"订阅返回 HTTP {response.status_code}")
-    return parse_feed(response.text)
+    current = await validate_public_http_url(url)
+    for hop in range(MAX_REDIRECTS + 1):
+        await validate_public_http_url(current)
+        async with client.stream(
+            "GET", current, headers=headers or {}, follow_redirects=False
+        ) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location or hop >= MAX_REDIRECTS:
+                    raise DownloadError("订阅重定向次数过多或缺少目标地址")
+                current = urljoin(current, location)
+                continue
+            if response.status_code >= 400:
+                raise DownloadError(f"订阅返回 HTTP {response.status_code}")
+            length = response.headers.get("content-length")
+            if length and length.isdigit() and int(length) > MAX_FEED_BYTES:
+                raise DownloadError("订阅内容超过 2 MB 限制")
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_FEED_BYTES:
+                    raise DownloadError("订阅内容超过 2 MB 限制")
+            encoding = response.encoding or "utf-8"
+            try:
+                return parse_feed(body.decode(encoding))
+            except (LookupError, UnicodeDecodeError):
+                return parse_feed(body.decode("utf-8-sig", errors="replace"))
+    raise DownloadError("订阅重定向次数过多")

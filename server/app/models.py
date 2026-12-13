@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Status = Literal[
     "queued", "probing", "downloading", "paused", "merging", "done", "error", "cancelled"
@@ -11,12 +11,14 @@ Status = Literal[
 
 
 class TaskCreate(BaseModel):
-    url: str
-    mirrors: list[str] = Field(default_factory=list)
-    filename: str | None = None
-    directory: str | None = None
+    model_config = ConfigDict(str_max_length=8192)
+
+    url: str = Field(max_length=8192)
+    mirrors: list[str] = Field(default_factory=list, max_length=8)
+    filename: str | None = Field(default=None, max_length=240)
+    directory: str | None = Field(default=None, max_length=4096)
     connections: int | None = Field(default=None, ge=1, le=32)
-    headers: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict, max_length=32)
     checksum_type: str | None = None
     checksum: str | None = None
     quality: str | None = None
@@ -40,11 +42,27 @@ class TaskCreate(BaseModel):
                 cleaned.append(item)
         return cleaned
 
+    @field_validator("headers")
+    @classmethod
+    def _check_headers(cls, values: dict[str, str]) -> dict[str, str]:
+        for key, value in values.items():
+            if not key or len(key) > 128 or len(value) > 8192 or "\r" in key + value or "\n" in key + value:
+                raise ValueError("请求头字段无效或过长")
+        return values
+
 
 class ProbeRequest(BaseModel):
-    url: str
-    mirrors: list[str] = Field(default_factory=list)
-    headers: dict[str, str] = Field(default_factory=dict)
+    url: str = Field(max_length=8192)
+    mirrors: list[str] = Field(default_factory=list, max_length=8)
+    headers: dict[str, str] = Field(default_factory=dict, max_length=32)
+
+    @field_validator("headers")
+    @classmethod
+    def _check_headers(cls, values: dict[str, str]) -> dict[str, str]:
+        for key, value in values.items():
+            if not key or len(key) > 128 or len(value) > 8192 or "\r" in key + value or "\n" in key + value:
+                raise ValueError("请求头字段无效或过长")
+        return values
 
 
 class TaskPatch(BaseModel):
@@ -115,21 +133,59 @@ class SettingsOut(BaseModel):
 
 
 class SettingsPatch(BaseModel):
-    download_dir: str | None = None
+    download_dir: str | None = Field(default=None, max_length=4096)
     max_concurrent_tasks: int | None = Field(default=None, ge=1, le=10)
     connections: int | None = Field(default=None, ge=1, le=32)
     global_speed_limit: int | None = Field(default=None, ge=0)
     task_speed_limit: int | None = Field(default=None, ge=0)
     checksum_type: str | None = None
-    user_agent: str | None = None
+    user_agent: str | None = Field(default=None, max_length=1024)
     open_folder_when_done: bool | None = None
     auto_start: bool | None = None
     bt_port: int | None = Field(default=None, ge=1024, le=65535)
     bt_upload_limit: int | None = Field(default=None, ge=0)
-    update_source: str | None = None
-    proxy: str | None = None
-    cookie_browser: str | None = None
-    cookie_file: str | None = None
+    update_source: str | None = Field(default=None, max_length=8192)
+    proxy: str | None = Field(default=None, max_length=2048)
+    cookie_browser: str | None = Field(default=None, max_length=64)
+    cookie_file: str | None = Field(default=None, max_length=4096)
     youtube_guest: bool | None = None
-    ui_theme: str | None = None
-    ui_layout: str | None = None
+    ui_theme: str | None = Field(default=None, max_length=64)
+    ui_layout: str | None = Field(default=None, max_length=64)
+
+
+class SubscriptionCreate(BaseModel):
+    model_config = ConfigDict(str_max_length=8192)
+
+    name: str = Field(default="未命名订阅", max_length=120)
+    url: str = Field(max_length=8192)
+    directory: str | None = Field(default=None, max_length=4096)
+    keywords: str = Field(default="", max_length=2000)
+    interval_min: int = Field(default=30, ge=5, le=10080)
+    enabled: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def _check_http_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value.lower().startswith(("http://", "https://")):
+            raise ValueError("请填写 http/https 订阅地址")
+        return value
+
+
+class SubscriptionPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    url: str | None = Field(default=None, max_length=8192)
+    directory: str | None = Field(default=None, max_length=4096)
+    keywords: str | None = Field(default=None, max_length=2000)
+    interval_min: int | None = Field(default=None, ge=5, le=10080)
+    enabled: bool | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _check_http_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if not value.lower().startswith(("http://", "https://")):
+            raise ValueError("订阅地址必须是 http/https")
+        return value

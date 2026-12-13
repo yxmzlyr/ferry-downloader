@@ -10,6 +10,7 @@ class RateLimiter:
         self.rate = rate_kbps * 1024
         self._tokens = 0.0
         self._stamp = time.monotonic()
+        self._lock = asyncio.Lock()
 
     def set_rate(self, rate_kbps: int) -> None:
         self.rate = max(0, int(rate_kbps)) * 1024
@@ -23,17 +24,21 @@ class RateLimiter:
     async def consume(self, amount: int) -> None:
         if self.unlimited or amount <= 0:
             return
-        capacity = max(self.rate, 64 * 1024)
-        while True:
-            if self.rate <= 0:  # 运行中被改成不限速
-                return
-            now = time.monotonic()
-            self._tokens = min(capacity, self._tokens + (now - self._stamp) * self.rate)
-            self._stamp = now
-            if self._tokens >= amount:
-                self._tokens -= amount
-                return
-            await asyncio.sleep(min((amount - self._tokens) / self.rate, 0.2))
+        async with self._lock:
+            remaining = amount
+            while remaining > 0:
+                if self.rate <= 0:  # 运行中被改成不限速
+                    return
+                capacity = max(self.rate, 64 * 1024)
+                needed = min(remaining, capacity)
+                now = time.monotonic()
+                self._tokens = min(capacity, self._tokens + (now - self._stamp) * self.rate)
+                self._stamp = now
+                if self._tokens >= needed:
+                    self._tokens -= needed
+                    remaining -= needed
+                    continue
+                await asyncio.sleep(min((needed - self._tokens) / max(self.rate, 1), 0.2))
 
 
 class ChainLimiter:

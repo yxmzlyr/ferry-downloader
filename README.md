@@ -120,6 +120,7 @@ web/                    Vue 3 + Vite 前端
 | POST | `/api/tasks` | 创建任务 |
 | GET | `/api/tasks` | 全量快照 |
 | GET | `/api/events` | SSE 进度流 |
+| GET | `/api/system/health` | 本机健康诊断（数据库、数据目录、后台循环与队列概况） |
 | POST | `/api/tasks/{id}/pause\|resume\|cancel` | 状态控制 |
 | DELETE | `/api/tasks/{id}?delete_file=true` | 删除任务 |
 | GET/POST/PATCH/DELETE | `/api/subscriptions` | 订阅管理 |

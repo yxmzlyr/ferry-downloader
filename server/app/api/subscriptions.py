@@ -10,6 +10,8 @@ from fastapi import APIRouter, HTTPException, Request
 
 from ..core.engine import Engine
 from ..core.errors import DownloadError
+from ..core.url_policy import validate_public_http_url
+from ..models import SubscriptionCreate, SubscriptionPatch
 from ..store.repo import SubscriptionRepo
 
 router = APIRouter(prefix="/api/subscriptions", tags=["subscriptions"])
@@ -38,12 +40,14 @@ async def list_subscriptions(request: Request) -> list[dict[str, Any]]:
 
 
 @router.post("")
-async def create_subscription(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
-    url = str(payload.get("url") or "").strip()
-    if not url.lower().startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="请填写 http/https 订阅地址")
+async def create_subscription(request: Request, payload: SubscriptionCreate) -> dict[str, Any]:
+    data = payload.model_dump()
+    try:
+        url = await validate_public_http_url(data["url"])
+    except DownloadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     directory = Path(
-        str(payload.get("directory") or _engine(request).settings()["download_dir"])
+        str(data.get("directory") or _engine(request).settings()["download_dir"])
     ).expanduser()
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -53,46 +57,37 @@ async def create_subscription(request: Request, payload: dict[str, Any]) -> dict
         raise HTTPException(status_code=400, detail="保存目录不是文件夹")
     sub = _repo(request).create(
         {
-            "name": str(payload.get("name") or "").strip() or "未命名订阅",
+            "name": str(data.get("name") or "").strip() or "未命名订阅",
             "url": url,
             "directory": str(directory),
-            "keywords": str(payload.get("keywords") or ""),
-            "interval_min": max(5, int(payload.get("interval_min") or 30)),
-            "enabled": bool(payload.get("enabled", True)),
+            "keywords": data.get("keywords") or "",
+            "interval_min": data["interval_min"],
+            "enabled": data["enabled"],
         }
     )
     return _decorate(sub)
 
 
 @router.patch("/{sub_id}")
-async def update_subscription(request: Request, sub_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def update_subscription(request: Request, sub_id: str, payload: SubscriptionPatch) -> dict[str, Any]:
     if not _repo(request).get(sub_id):
         raise HTTPException(status_code=404, detail="订阅不存在")
-    if "url" in payload:
-        url = str(payload.get("url") or "").strip()
-        if not url.lower().startswith(("http://", "https://")):
-            raise HTTPException(status_code=400, detail="订阅地址必须是 http/https")
-        payload["url"] = url
-    if "interval_min" in payload:
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("url") is not None:
         try:
-            payload["interval_min"] = max(5, int(payload["interval_min"] or 30))
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="检查间隔必须是整数分钟") from None
-    if "directory" in payload:
-        directory = Path(str(payload.get("directory") or "").strip()).expanduser()
+            data["url"] = await validate_public_http_url(data["url"])
+        except DownloadError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if "directory" in data:
+        directory = Path(str(data.get("directory") or "").strip()).expanduser()
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"保存目录不可用：{exc}") from exc
-        payload["directory"] = str(directory)
+        data["directory"] = str(directory)
     sub = _repo(request).update(
         sub_id,
-        name=payload.get("name"),
-        url=payload.get("url"),
-        directory=payload.get("directory"),
-        keywords=payload.get("keywords"),
-        interval_min=payload.get("interval_min"),
-        enabled=payload.get("enabled"),
+        **data,
     )
     if not sub:
         raise HTTPException(status_code=404, detail="订阅不存在")
@@ -117,6 +112,8 @@ async def check_now(request: Request, sub_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(
-            status_code=400, detail=f"订阅获取失败：{type(exc).__name__}: {exc}"
+            status_code=400, detail=f"订阅获取失败：{type(exc).__name__}"
         ) from exc
+    except DownloadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"created": created, "subscription": _decorate(_repo(request).get(sub_id))}
