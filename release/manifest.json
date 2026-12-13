@@ -1,10 +1,17 @@
 {
-  "version": "2.8.6",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.6/ferry-2.8.6.zip",
-  "sha256": "d8f14a90bf0421d79f23ba011518cbbbbd62870e19d7de42c2f9879b1293e0d6",
-  "notes": "自更新全面支持国内免梯子自动加速：内置多路国内直连镜像自动切换（gh-proxy / hk.gh-proxy / jsDelivr）+ 跨镜像断点续传 + SHA-256 严格校验，不开代理也能直接检查并下载更新",
-  "size": 120117180,
+  "version": "2.8.7",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.7/ferry-2.8.7.zip",
+  "sha256": "83676c45de489f33203ac875580fa81b48073860143e08a682c49315c5cb4e40",
+  "notes": "后端加固：任务关闭与断点持久化改进、RSS/更新请求内网防护与响应体限制、API 输入校验、本机健康诊断、下载限速大块处理修复。",
+  "size": 121203568,
   "versions": [
+    {
+      "version": "2.8.7",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.7/ferry-2.8.7.zip",
+      "sha256": "83676c45de489f33203ac875580fa81b48073860143e08a682c49315c5cb4e40",
+      "notes": "后端加固：任务关闭与断点持久化改进、RSS/更新请求内网防护与响应体限制、API 输入校验、本机健康诊断、下载限速大块处理修复。",
+      "size": 121203568
+    },
     {
       "version": "2.8.6",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.6/ferry-2.8.6.zip",
