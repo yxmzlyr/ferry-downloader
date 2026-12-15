@@ -88,7 +88,7 @@ async def _public_stream(client: httpx.AsyncClient, url: str, **kwargs):
     for hop in range(6):
         await validate_public_http_url(current)
         async with client.stream("GET", current, follow_redirects=False, **kwargs) as response:
-            if response.is_redirect:
+            if getattr(response, "is_redirect", False):
                 location = response.headers.get("location")
                 if not location or hop == 5:
                     raise ValueError("更新包重定向次数过多或目标无效")
@@ -183,8 +183,12 @@ async def _get_with_retry(
                         body.extend(chunk)
                         if len(body) > 2 * 1024 * 1024:
                             raise ValueError("更新清单超过 2 MB 限制")
+                    clean_headers = [
+                        (k, v) for k, v in streamed.headers.raw
+                        if k.lower() != b"content-encoding"
+                    ]
                     response = httpx.Response(
-                        streamed.status_code, headers=streamed.headers, content=bytes(body),
+                        streamed.status_code, headers=clean_headers, content=bytes(body),
                         request=streamed.request,
                     )
                     break

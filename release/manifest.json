@@ -1,10 +1,17 @@
 {
-  "version": "2.8.7",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.7/ferry-2.8.7.zip",
-  "sha256": "4e9a6149294fd78941ed57b6b716d99e35a6903e13094697e5e136f666969522",
-  "notes": "修复 YouTube 视频下载报 HTTP Error 403: Forbidden 的问题（移除导致 403 的 android_vr/ios 强制客户端与桌面 UA 覆盖，改用 yt-dlp 原生免登录策略 + 403 自动回退）+ 修复 YouTube 链接偶发退化为普通网页直链失败的问题",
-  "size": 120129039,
+  "version": "2.8.8",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.8/ferry-2.8.8.zip",
+  "sha256": "256715c93ee933e1e78e5a72d075df5dedbac149e30de830a76e12f920e97702",
+  "notes": "彻底修复全网络环境自更新问题：1) 修复 Clash/Sing-box TUN 虚拟网卡（Fake-IP 198.18.0.0/15）误报「不能访问本机或内网地址」；2) 修复更新清单 gzip 响应被二次解压导致 Error -3 的底层 Bug；直连/系统代理/TUN 模式均可一键更新",
+  "size": 120130763,
   "versions": [
+    {
+      "version": "2.8.8",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.8/ferry-2.8.8.zip",
+      "sha256": "256715c93ee933e1e78e5a72d075df5dedbac149e30de830a76e12f920e97702",
+      "notes": "彻底修复全网络环境自更新问题：1) 修复 Clash/Sing-box TUN 虚拟网卡（Fake-IP 198.18.0.0/15）误报「不能访问本机或内网地址」；2) 修复更新清单 gzip 响应被二次解压导致 Error -3 的底层 Bug；直连/系统代理/TUN 模式均可一键更新",
+      "size": 120130763
+    },
     {
       "version": "2.8.7",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.7/ferry-2.8.7.zip",

@@ -9,6 +9,30 @@ from urllib.parse import urlsplit
 from .errors import DownloadError
 
 
+_TUN_FAKE_IP_NETS = (
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("2001:2::/48"),
+)
+_LOCAL_SUFFIXES = ("localhost", ".localhost", ".local", ".internal")
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_allowed_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address, host: str) -> bool:
+    if address.is_global:
+        return True
+    # Clash / Sing-box TUN Fake-IP 模式会把公网域名解析到 198.18.0.0/15 或 2001:2::/48
+    if not _is_ip_literal(host) and any(address in net for net in _TUN_FAKE_IP_NETS):
+        return True
+    return False
+
+
 async def validate_public_http_url(url: str) -> str:
     """Validate an automatic-fetch URL and reject loopback/private destinations."""
     try:
@@ -17,8 +41,12 @@ async def validate_public_http_url(url: str) -> str:
             raise ValueError("只支持有效的 HTTP/HTTPS 地址")
         if parsed.username or parsed.password:
             raise ValueError("地址不能包含用户名或密码")
-        host = parsed.hostname.rstrip(".").encode("idna").decode("ascii")
+        host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+        if host == "localhost" or any(host.endswith(s) for s in _LOCAL_SUFFIXES[1:]):
+            raise DownloadError("后台订阅和更新请求不能访问本机或内网地址")
         port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except DownloadError:
+        raise
     except (ValueError, UnicodeError) as exc:
         raise DownloadError(f"地址无效：{exc}") from exc
 
@@ -36,7 +64,7 @@ async def validate_public_http_url(url: str) -> str:
             address = ipaddress.ip_address(record[4][0].split("%", 1)[0])
         except ValueError as exc:
             raise DownloadError("地址解析结果无效") from exc
-        if not address.is_global:
+        if not _is_allowed_address(address, host):
             raise DownloadError("后台订阅和更新请求不能访问本机或内网地址")
     return url.strip()
 
