@@ -11,7 +11,7 @@ import httpx
 from ..store.repo import TaskRepo
 from .douyin import is_douyin
 from .errors import DownloadError
-from .extractor import try_extract
+from .extractor import _FFMPEG, _is_youtube, try_extract
 from .hls import fetch_playlist
 from .probe import build_headers, is_direct_cn_host, probe_all, sanitize_filename
 from .resolver import resolve_page
@@ -295,7 +295,8 @@ async def build_record(
     extracted = await try_extract(url, user_agent, cookies_browser, proxy, cookie_file, youtube_guest)
     req_quality = (quality or "").strip().lower()
     force_video_task = bool(extracted.ok and req_quality and req_quality != "best")
-    if extracted.needs_ffmpeg or force_video_task:
+    youtube_fallback = bool(_is_youtube(url) and _FFMPEG and not extracted.ok and not extracted.needs_ffmpeg)
+    if extracted.needs_ffmpeg or force_video_task or youtube_fallback:
         # 音视频分离源（如 B 站 / YouTube 高画质），或用户指定了清晰度/仅音频：
         # 交给 yt-dlp 内部下载 + ffmpeg 合并，创建 video 任务。
         title = (extracted.title or "").strip()

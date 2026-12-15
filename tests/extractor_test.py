@@ -267,8 +267,8 @@ def test_youtube_guest_no_cookies_first_and_fallback_on_auth_error():
                 youtube_guest=True,
             )
         assert len(calls) == 2
-        assert calls[0].get("extractor_args", {}).get("youtube", {}).get("player_client")
         assert "cookiefile" not in calls[0] and "cookiesfrombrowser" not in calls[0]
+        assert "http_headers" not in calls[0]
         assert calls[1].get("cookiefile") == str(cookie_txt)
         assert res.needs_ffmpeg is True
         assert res.is_youtube is True

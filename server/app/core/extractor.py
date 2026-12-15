@@ -194,10 +194,15 @@ def _apply_cookies(opts: dict[str, Any], cookies_browser: str | None, cookie_fil
 
 
 def _apply_youtube_guest(opts: dict[str, Any]) -> None:
-    """YouTube 免登录多客户端策略：优先 android_vr / ios / tv_embedded，避开网页端人机校验。"""
+    """YouTube 免登录策略：使用 yt-dlp 原生默认访客客户端链（不强行覆盖 android_vr/ios 以免触发 403）。"""
+    return
+
+
+def _apply_youtube_fallback_clients(opts: dict[str, Any]) -> None:
+    """仅当默认客户端报 403/风控且未配置 Cookie 时，回退到备用客户端。"""
     existing = dict(opts.get("extractor_args") or {})
     yt_args = dict(existing.get("youtube") or {})
-    yt_args["player_client"] = ["android_vr", "ios", "tv_embedded", "web"]
+    yt_args["player_client"] = ["tv_embedded", "web_safari", "web"]
     existing["youtube"] = yt_args
     opts["extractor_args"] = existing
 
@@ -240,6 +245,10 @@ def _extract_sync(
     youtube_guest: bool = True,
 ) -> Extraction:
     """在线程池里跑：解析页面，取标题 + 元数据 + 单一直链或分离流标记。"""
+    is_yt = _is_youtube(url)
+    use_guest = bool(is_yt and youtube_guest)
+    has_cookie_cfg = bool((cookie_file and Path(cookie_file).expanduser().is_file()) or cookies_browser)
+
     def _build_opts(*, guest_yt: bool, with_cookies: bool) -> dict[str, Any]:
         opts: dict[str, Any] = {
             "quiet": True,
@@ -248,7 +257,7 @@ def _extract_sync(
             "noplaylist": True,
             "socket_timeout": 20,
         }
-        if user_agent:
+        if user_agent and not is_yt:
             opts["http_headers"] = {"User-Agent": user_agent}
         eff_proxy = _effective_proxy(proxy)
         if eff_proxy:
@@ -258,10 +267,6 @@ def _extract_sync(
         if with_cookies:
             _apply_cookies(opts, cookies_browser, cookie_file)
         return opts
-
-    is_yt = _is_youtube(url)
-    use_guest = bool(is_yt and youtube_guest)
-    has_cookie_cfg = bool((cookie_file and Path(cookie_file).expanduser().is_file()) or cookies_browser)
 
     opts = _build_opts(guest_yt=use_guest, with_cookies=not use_guest)
     used_guest = use_guest
@@ -515,7 +520,11 @@ def _download_sync(
     fmt, merge_fmt = _quality_format(quality)
     is_audio = (quality or "").strip().lower() == "audio"
 
-    def _build_dl_opts(*, guest_yt: bool, with_cookies: bool) -> dict[str, Any]:
+    is_yt = _is_youtube(url)
+    use_guest = bool(is_yt and youtube_guest)
+    has_cookie_cfg = bool((cookie_file and Path(cookie_file).expanduser().is_file()) or cookies_browser)
+
+    def _build_dl_opts(*, guest_yt: bool, with_cookies: bool, fallback_clients: bool = False) -> dict[str, Any]:
         opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -528,22 +537,26 @@ def _download_sync(
             "socket_timeout": 25,
             # 提速关键：并发拉取 HLS/DASH 分片 + 10MB HTTP 分块绕过单流限速
             "concurrent_fragment_downloads": frag_conns,
-            "http_chunk_size": 10 * 1024 * 1024,
             "buffersize": 1024 * 1024,
             "retries": 10,
             "fragment_retries": 10,
             "file_access_retries": 5,
             "continuedl": True,
         }
+        if not fallback_clients:
+            opts["http_chunk_size"] = 10 * 1024 * 1024
         if merge_fmt:
             opts["merge_output_format"] = merge_fmt
-        if user_agent:
+        # YouTube 下载时不要用桌面浏览器 UA 覆盖 yt-dlp 对应客户端的原生请求头，否则易触发 403
+        if user_agent and not is_yt:
             opts["http_headers"] = {"User-Agent": user_agent}
         eff_proxy = _effective_proxy(proxy)
         if eff_proxy:
             opts["proxy"] = eff_proxy
         if guest_yt:
             _apply_youtube_guest(opts)
+        if fallback_clients:
+            _apply_youtube_fallback_clients(opts)
         if with_cookies:
             _apply_cookies(opts, cookies_browser, cookie_file)
         return opts
@@ -551,9 +564,6 @@ def _download_sync(
     # 记录目录里已有的文件，下载完成后用「新增文件」定位产物（合并/封装阶段可能产生临时文件）
     before = set(os.listdir(directory))
 
-    is_yt = _is_youtube(url)
-    use_guest = bool(is_yt and youtube_guest)
-    has_cookie_cfg = bool((cookie_file and Path(cookie_file).expanduser().is_file()) or cookies_browser)
     opts = _build_dl_opts(guest_yt=use_guest, with_cookies=not use_guest)
 
     try:
@@ -565,8 +575,12 @@ def _download_sync(
     except _Cancelled:
         return DownloadResult(ok=False, error="已取消")
     except Exception as exc:  # noqa: BLE001
-        if use_guest and has_cookie_cfg and _needs_auth_error(str(exc)):
-            retry_opts = _build_dl_opts(guest_yt=False, with_cookies=True)
+        err_text = str(exc) or type(exc).__name__
+        if use_guest and (_needs_auth_error(err_text) or "403" in err_text):
+            if has_cookie_cfg:
+                retry_opts = _build_dl_opts(guest_yt=False, with_cookies=True)
+            else:
+                retry_opts = _build_dl_opts(guest_yt=False, with_cookies=False, fallback_clients=True)
             try:
                 with yt_dlp.YoutubeDL(retry_opts) as ydl:
                     ydl.add_default_info_extractors()
@@ -579,8 +593,7 @@ def _download_sync(
                 msg = str(exc2) or type(exc2).__name__
                 return DownloadResult(ok=False, error=msg[:300])
         else:
-            msg = str(exc) or type(exc).__name__
-            return DownloadResult(ok=False, error=msg[:300])
+            return DownloadResult(ok=False, error=err_text[:300])
 
     # 定位产物：优先新增的媒体文件（排除 .part / .ytdl / 临时分片）
     after = set(os.listdir(directory))
