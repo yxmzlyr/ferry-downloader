@@ -127,6 +127,7 @@ class SettingsOut(BaseModel):
     proxy: str = ""
     cookie_browser: str = ""
     cookie_file: str = ""
+    quark_cookie: str = ""
     youtube_guest: bool = True
     ui_theme: str = "arc"
     ui_layout: str = "bento"
@@ -148,6 +149,7 @@ class SettingsPatch(BaseModel):
     proxy: str | None = Field(default=None, max_length=2048)
     cookie_browser: str | None = Field(default=None, max_length=64)
     cookie_file: str | None = Field(default=None, max_length=4096)
+    quark_cookie: str | None = Field(default=None, max_length=8192)
     youtube_guest: bool | None = None
     ui_theme: str | None = Field(default=None, max_length=64)
     ui_layout: str | None = Field(default=None, max_length=64)

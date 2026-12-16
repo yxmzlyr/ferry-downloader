@@ -16,6 +16,7 @@ from .hls import fetch_playlist
 from .probe import build_headers, is_direct_cn_host, probe_all, sanitize_filename
 from .resolver import resolve_page
 from . import lanzou  # noqa: F401  # 导入即把网盘解析器注册进 resolver
+from . import quark  # noqa: F401  # 导入即把夸克网盘解析器注册进 resolver
 
 MAGNET_PREFIX = "magnet:?"
 HLS_SUFFIXES = (".m3u8", ".m3u")
@@ -87,6 +88,7 @@ async def probe_link(
     cookie_file: str | None = None,
     youtube_guest: bool = True,
     direct_client: httpx.AsyncClient | None = None,
+    quark_cookie: str | None = None,
 ) -> dict[str, Any]:
     """给前端预览用的探测结果，字段在三种类型间保持同名同义。"""
     # 视频页面链接：借 yt-dlp 提取，让预览直接显示真实标题/格式
@@ -125,8 +127,13 @@ async def probe_link(
         prefix = "YouTube 解析失败" if extracted.is_youtube else "抖音解析失败"
         raise DownloadError(f"{prefix}：{extracted.error}")
     # 网盘 / 中转页解析（可插拔）；未命中或失败一律静默回退，不影响直链
-    resolved = await resolve_page(client, url, headers)
+    resolve_headers = dict(headers)
+    if quark_cookie:
+        resolve_headers["X-Quark-Cookie"] = quark_cookie
+    resolved = await resolve_page(client, url, resolve_headers)
     resolved_name = ""
+    if resolved is not None and not resolved.ok and resolved.error:
+        raise DownloadError(resolved.error)
     if resolved is not None and resolved.ok:
         if resolved.kind == "browser":
             return {
@@ -288,6 +295,7 @@ async def build_record(
     youtube_guest: bool = True,
     quality: str | None = None,
     direct_client: httpx.AsyncClient | None = None,
+    quark_cookie: str | None = None,
 ) -> dict[str, Any]:
     # 视频页面链接先借 yt-dlp 提取真实媒体地址；提取成功则复用现有 http/hls 引擎。
     # 提取失败/超时/非页面链接一律静默回退为普通直链，不影响原有能力。
@@ -334,7 +342,11 @@ async def build_record(
 
     # 网盘 / 中转页解析（可插拔）；未命中静默回退。解析出的直链复用现有 http/hls 引擎。
     probe_headers = build_headers(user_agent, headers)
+    if quark_cookie:
+        probe_headers["X-Quark-Cookie"] = quark_cookie
     resolved = await resolve_page(client, url, probe_headers)
+    if resolved is not None and not resolved.ok and resolved.error:
+        raise DownloadError(resolved.error)
     if resolved is not None and resolved.ok:
         if resolved.kind == "browser":
             # 需要浏览器人机验证（如蓝奏云）：创建浏览器下载任务，保留原始页面 URL

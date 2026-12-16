@@ -56,6 +56,7 @@ async def probe(request: Request, payload: ProbeRequest) -> dict[str, Any]:
             cookie_file,
             youtube_guest,
             direct_client=engine._direct_client,  # noqa: SLF001
+            quark_cookie=str(settings.get("quark_cookie") or "") or None,
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -86,6 +87,7 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
             youtube_guest=bool(settings.get("youtube_guest", True)),
             quality=payload.quality,
             direct_client=engine._direct_client,  # noqa: SLF001
+            quark_cookie=str(settings.get("quark_cookie") or "") or None,
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

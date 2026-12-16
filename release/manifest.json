@@ -1,10 +1,17 @@
 {
-  "version": "2.8.8",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.8/ferry-2.8.8.zip",
-  "sha256": "256715c93ee933e1e78e5a72d075df5dedbac149e30de830a76e12f920e97702",
-  "notes": "彻底修复全网络环境自更新问题：1) 修复 Clash/Sing-box TUN 虚拟网卡（Fake-IP 198.18.0.0/15）误报「不能访问本机或内网地址」；2) 修复更新清单 gzip 响应被二次解压导致 Error -3 的底层 Bug；直连/系统代理/TUN 模式均可一键更新",
-  "size": 120130763,
+  "version": "2.9.0",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.9.0/ferry-2.9.0.zip",
+  "sha256": "c4e57e1d389d7c0c93829aa10c70db5a17c4a4df16d3e0e0c7d6adf1fd8be6a5",
+  "notes": "新增夸克网盘分享链接（pan.quark.cn/s/...）原生解析支持：自动识别分享目录与文件信息，在偏好设置配置个人夸克 Cookie 后即可直接提取直链多线程下载",
+  "size": 120136603,
   "versions": [
+    {
+      "version": "2.9.0",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.9.0/ferry-2.9.0.zip",
+      "sha256": "c4e57e1d389d7c0c93829aa10c70db5a17c4a4df16d3e0e0c7d6adf1fd8be6a5",
+      "notes": "新增夸克网盘分享链接（pan.quark.cn/s/...）原生解析支持：自动识别分享目录与文件信息，在偏好设置配置个人夸克 Cookie 后即可直接提取直链多线程下载",
+      "size": 120136603
+    },
     {
       "version": "2.8.8",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.8/ferry-2.8.8.zip",

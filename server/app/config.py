@@ -42,7 +42,7 @@ TASK_WORKSPACE = DATA_DIR / "tasks"
 DB_PATH = DATA_DIR / "duocheng.db"
 
 APP_NAME = "Ferry"
-APP_VERSION = "2.8.8"
+APP_VERSION = "2.9.0"
 
 def _default_download_dir() -> Path:
     for drive in ("D:/", "E:/", "F:/", "G:/"):
@@ -74,6 +74,8 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "cookie_browser": "",
     # 可选 Netscape 格式 cookies.txt 文件路径（空 = 关闭）。
     "cookie_file": "",
+    # 夸克网盘登录 Cookie（可选，用于在偏好设置填入后直接解析并下载 pan.quark.cn 分享链接）。
+    "quark_cookie": "",
     # YouTube 优先免登录多客户端模式（公开视频无需登录；仅在年龄/会员受限时回退 Cookie）。
     "youtube_guest": True,
     # 代理地址（空 = 关闭）。用于访问境外视频平台（YouTube / X / Instagram 等），

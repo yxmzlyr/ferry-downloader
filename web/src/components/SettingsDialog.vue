@@ -30,6 +30,7 @@ const draft = reactive({
   update_source: props.settings.update_source || "",
   cookie_browser: props.settings.cookie_browser || "",
   cookie_file: props.settings.cookie_file || "",
+  quark_cookie: props.settings.quark_cookie || "",
   youtube_guest: props.settings.youtube_guest ?? true,
   proxy: props.settings.proxy || "",
   ui_theme: props.theme || props.settings.ui_theme || "arc",
@@ -324,6 +325,7 @@ function save() {
     bt_upload_limit: Math.max(0, Number(draft.bt_upload_limit) || 0),
     cookie_browser: draft.cookie_browser,
     cookie_file: draft.cookie_file.trim(),
+    quark_cookie: draft.quark_cookie.trim(),
     youtube_guest: Boolean(draft.youtube_guest),
     proxy: draft.proxy.trim(),
     ui_theme: draft.ui_theme,
@@ -597,6 +599,20 @@ function save() {
             <button type="button" class="ghost" style="flex: none;" :disabled="pickingCookie" @click="pickCookieFile">
               {{ pickingCookie ? "…" : "选择" }}
             </button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label">
+            <span>夸克网盘 Cookie</span>
+            <small>可选：浏览器登录 pan.quark.cn 后复制 Cookie 填入，即可直接解析并下载夸克分享链接</small>
+          </div>
+          <div class="control wide">
+            <input
+              v-model="draft.quark_cookie"
+              class="text"
+              spellcheck="false"
+              placeholder="可选：填入 pan.quark.cn 的 Cookie 字符串"
+            />
           </div>
         </div>
         <div class="row">

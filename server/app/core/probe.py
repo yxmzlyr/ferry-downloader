@@ -29,6 +29,7 @@ _DIRECT_CN_HOSTS = (
     "kuaishou.com", "kwimgs.com", "yximgs.com",
     "xiaohongshu.com", "xhslink.com", "xhscdn.com",
     "weibo.com", "weibocdn.com",
+    "quark.cn", "uc.cn", "aliyuncs.com",
 )
 
 
