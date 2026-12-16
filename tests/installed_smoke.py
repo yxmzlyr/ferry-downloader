@@ -23,7 +23,7 @@ APP = "http://127.0.0.1:8899"
 FIX = "http://127.0.0.1:8901"
 DIR = r"D:\DeepSeek\软件测试和完善\testdata\installed-check"
 H = {"x-duocheng-client": "1"}
-EXPECTED_VERSION = os.environ.get("FERRY_EXPECT_VERSION", "2.5.0")
+EXPECTED_VERSION = os.environ.get("FERRY_EXPECT_VERSION", "2.10.1")
 BLOCK = bytes((i * 37 + 11) % 256 for i in range(65536))
 passed, failed = [], []
 
@@ -84,7 +84,15 @@ def main():
         c.delete(f"/api/tasks/{task['id']}")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, channel="chromium")
+        browser = None
+        for ch in ("chromium", "msedge", "chrome"):
+            try:
+                browser = p.chromium.launch(headless=True, channel=ch)
+                break
+            except Exception:
+                continue
+        if browser is None:
+            raise RuntimeError("未找到可用的 Chromium / Edge / Chrome 浏览器")
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))

@@ -1,275 +1,289 @@
 {
-  "version": "2.9.0",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.9.0/ferry-2.9.0.zip",
-  "sha256": "c4e57e1d389d7c0c93829aa10c70db5a17c4a4df16d3e0e0c7d6adf1fd8be6a5",
-  "notes": "新增夸克网盘分享链接（pan.quark.cn/s/...）原生解析支持：自动识别分享目录与文件信息，在偏好设置配置个人夸克 Cookie 后即可直接提取直链多线程下载",
-  "size": 120136603,
-  "versions": [
-    {
-      "version": "2.9.0",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.9.0/ferry-2.9.0.zip",
-      "sha256": "c4e57e1d389d7c0c93829aa10c70db5a17c4a4df16d3e0e0c7d6adf1fd8be6a5",
-      "notes": "新增夸克网盘分享链接（pan.quark.cn/s/...）原生解析支持：自动识别分享目录与文件信息，在偏好设置配置个人夸克 Cookie 后即可直接提取直链多线程下载",
-      "size": 120136603
-    },
-    {
-      "version": "2.8.8",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.8/ferry-2.8.8.zip",
-      "sha256": "256715c93ee933e1e78e5a72d075df5dedbac149e30de830a76e12f920e97702",
-      "notes": "彻底修复全网络环境自更新问题：1) 修复 Clash/Sing-box TUN 虚拟网卡（Fake-IP 198.18.0.0/15）误报「不能访问本机或内网地址」；2) 修复更新清单 gzip 响应被二次解压导致 Error -3 的底层 Bug；直连/系统代理/TUN 模式均可一键更新",
-      "size": 120130763
-    },
-    {
-      "version": "2.8.7",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.7/ferry-2.8.7.zip",
-      "sha256": "4e9a6149294fd78941ed57b6b716d99e35a6903e13094697e5e136f666969522",
-      "notes": "修复 YouTube 视频下载报 HTTP Error 403: Forbidden 的问题（移除导致 403 的 android_vr/ios 强制客户端与桌面 UA 覆盖，改用 yt-dlp 原生免登录策略 + 403 自动回退）+ 修复 YouTube 链接偶发退化为普通网页直链失败的问题",
-      "size": 120129039
-    },
-    {
-      "version": "2.8.6",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.6/ferry-2.8.6.zip",
-      "sha256": "d8f14a90bf0421d79f23ba011518cbbbbd62870e19d7de42c2f9879b1293e0d6",
-      "notes": "自更新全面支持国内免梯子自动加速：内置多路国内直连镜像自动切换（gh-proxy / hk.gh-proxy / jsDelivr）+ 跨镜像断点续传 + SHA-256 严格校验，不开代理也能直接检查并下载更新",
-      "size": 120117180
-    },
-    {
-      "version": "2.8.5",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.5/ferry-2.8.5.zip",
-      "sha256": "4e8572151f7fcc24b8cf49a76e14ccc005356d10b6f1bc4def9cbe642ae565da",
-      "notes": "修复点击已完成任务「打开所在目录」按钮无法跳转到含空格/Emoji/特殊字符文件位置的问题（改用 Windows 原生 SHOpenFolderAndSelectItems 精确定位并选中文件）",
-      "size": 120116047
-    },
-    {
-      "version": "2.8.4",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.4/ferry-2.8.4.zip",
-      "sha256": "51cb1b3d6a28e94c80c0063511753c48ebc96d709338d6a3df5ab5be845ccd78",
-      "notes": "修复开启梯子/系统代理时解析和下载抖音等国内视频 CDN 出现 ConnectError 的问题（国内视频 CDN 自动直连绕过海外代理，满速分段下载）",
-      "size": 120114410
-    },
-    {
-      "version": "2.8.3",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.3/ferry-2.8.3.zip",
-      "sha256": "65e3326efc3d7b98cae82aaedc4b8e1141f68c82b611cfecc0a60940cdbd555f",
-      "notes": "新增抖音分享链接原生免登录解析（v.douyin.com / douyin.com 直出无水印高清视频与作者封面元数据，支持多线程分段加速）+ 原生 Win32 剪贴板快贴（彻底消除 WebView2 剪贴板权限弹窗）",
-      "size": 120112904
-    },
-    {
-      "version": "2.8.2",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.2/ferry-2.8.2.zip",
-      "sha256": "c04e4a7c4f86b9e23c57ad75944f5fe11bacb752c18ef508651d3a3476cb2b75",
-      "notes": "修复桌面端「选择位置」与「选择文件」对话框点击无响应问题（修正 pywebview create_file_dialog 参数名与文件过滤器格式）",
-      "size": 120103732
-    },
-    {
-      "version": "2.8.1",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.1/ferry-2.8.1.zip",
-      "sha256": "2bfa8a5d4f6066bfb5c9f6755b1838337b45ad1ea49ff1c1ca48c05fb02b12ae",
-      "notes": "修复 YouTube 链接解析 HTTP 403 失败问题（全部 YouTube 链接直走内置 yt-dlp+ffmpeg 引擎，支持免登录与清晰度选择）+ 代理栏自动识别本机系统代理与常见本地代理端口",
-      "size": 120103699
-    },
-    {
-      "version": "2.8.0",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.0/ferry-2.8.0.zip",
-      "sha256": "ba69815dee0ffe6c4ebda70f607bc2fa338e41641b41bc672e9443646aaac3cb",
-      "notes": "YouTube 智能免登录模式（多客户端自动回退，公开视频无需账号）+ 下载页常驻保存位置选择栏与常用目录快捷切换 + 视频预览缩略图与画质选择（最佳/4K/1080P/720P/仅音频）+ 支持本地 Netscape cookies.txt 文件",
-      "size": 120101625
-    },
-    {
-      "version": "2.7.4",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.4/ferry-2.7.4.zip",
-      "sha256": "58d533c9f0907612e2f3246129e21cdcfe611e57c7d42d63d802ec2cca56454c",
-      "notes": "大幅优化视频下载速度与响应体验：新增解析结果缓存与任务创建即时 SSE 广播（点击下载秒出卡片，消除重复解析等待）；视频下载启用 8–16 路并发分片 + 10MB 分块抗限速 + 自动复用系统代理 + 多流进度/总大小精确估算",
-      "size": 120093692
-    },
-    {
-      "version": "2.7.3",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.3/ferry-2.7.3.zip",
-      "sha256": "01df3f0ecdc66ab4664aaaaf33e6d5d7b36e2f9d86e341684e3991f9e8f3fd95",
-      "notes": "自更新下载支持 HTTP Range 断点续传与 6 次断线自动重试，彻底解决跨网/直连 GitHub 下载大更新包时 ReadError 中断失败问题；下载失败后保留断点并支持一键重试下载",
-      "size": 120090775
-    },
-    {
-      "version": "2.7.2",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.2/ferry-2.7.2.zip",
-      "sha256": "60ea82bdee88161ff8cc4dab058ae004d2552febc8ff80ac444a618510cffd99",
-      "notes": "彻底修复 Windows 10 窗口四角锯齿/残缺与缩放闪动问题：移除 GDI 1-bit 圆角裁切与冲突外描边，Win10 保持原生 DWM 阴影干净外框 + 内部 Arc 卡片 16px 抗锯齿圆角；Win11 自动启用系统 DWM 硬件圆角",
-      "size": 120088282
-    },
-    {
-      "version": "2.7.1",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.1/ferry-2.7.1.zip",
-      "sha256": "f09d081b27fc460d891572d8a25ab3d89c927f7a4040bc9836cf9b9d0e812d30",
-      "notes": "修复填入新更新源后直接点检查更新无反馈的问题（自动带入并保存输入框地址，无论成功/最新/失败均即时弹窗提示）；新增全自动更新检测（启动 4 秒自动检查、每 4 小时静默复查，发现新版本后标题栏出现醒目更新胶囊并弹提示）",
-      "size": 120089963
-    },
-    {
-      "version": "2.7.0",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.0/ferry-2.7.0.zip",
-      "sha256": "b6e61595562cc0faf8763eb6b54473e47b16ef52b043be6120fd7b4090ba30a3",
-      "notes": "默认更新源全面切换至 GitHub（支持旧版自动平滑迁移）；新增原生防闪烁圆角窗口（Win11 DWM 硬件圆角 / Win10 UI 线程缩放同步圆角，最大化自动切回直角）；安装器支持自由选择任意盘符目录",
-      "size": 120087822
-    },
-    {
-      "version": "2.6.0",
-      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.6.0/ferry-2.6.0.zip",
-      "sha256": "3f3645a20382bdf6a1d4c99e21b83e26adf9b8416cf2aafe290e208d414d9cbf",
-      "notes": "全新 Arc Studio Bento 顶栏双列卡片布局与 5 套实时切换皮肤（极光画框/曜石线框/霜璃浅昼/雾碳流光/纸墨报刊）；新增任务搜索、类型筛选、排序、一键批量控制、快捷限速、单任务限速与重新探测、剪贴板快贴/拖拽导入、右键菜单及代理热生效",
-      "size": 120083882
-    },
-    {
-      "version": "2.5.4",
-      "url": "ferry-2.5.4.zip",
-      "sha256": "22abf50dc70c1ac12355b01eae13d65fa9e2ef5c37bd5316dae1491519977c02",
-      "notes": "视频下载模块：代理支持(境外平台)、下载前选目录并记住、视频模块规格文档",
-      "size": 120106552
-    },
-    {
-      "version": "2.5.3",
-      "url": "ferry-2.5.3.zip",
-      "sha256": "02316bc5af22a5ff77e90edb18683274e837c05811c333541ca85dba982c2bc1",
-      "notes": "下载能力增强：链接解析框架(网盘/中转页识别+网页误判防护+重定向回写)；蓝奏云解析(纯Python acw_sc__v2+浏览器兜底下载)",
-      "size": 120099992
-    },
-    {
-      "version": "2.5.2",
-      "url": "ferry-2.5.2.zip",
-      "sha256": "61ea75129b1354e2d12ab3777db7cb9ca0c41ad307a81865929dfe31af2411fb",
-      "notes": "修复 cryptography 原生组件缺失导致后端无法启动(改为按需加载,不再拖垮整体)；安装器/自更新增加关键文件校验,缺文件不再重启",
-      "size": 76102862
-    },
-    {
-      "version": "2.5.1",
-      "url": "ferry-2.5.1.zip",
-      "sha256": "239adcb0383e7780ff700f400a561436155c561995283daea70c7c24f9a70416",
-      "notes": "修复启动卡住无提示(错误可见/自动重试/超时放宽)；安装器重做(可见流程+完整性校验+失败回滚)",
-      "size": 76102429
-    },
-    {
-      "version": "2.5.0",
-      "url": "ferry-2.5.0.zip",
-      "sha256": "b14572ba09c579c0486178cfb80cf468145a89329e76f71201fb19bd7f6f5804",
-      "notes": "新增浏览器Cookie同步(解锁大会员高码率)；修复老版本升级缺列崩溃；修复HLS引号内逗号误切",
-      "size": 76098375
-    },
-    {
-      "version": "2.4.1",
-      "url": "ferry-2.4.1.zip",
-      "sha256": "a03f776dd376e26b183b1ea4c1a4d3d08301ede032e09a6c94deda181f75ff7f",
-      "notes": "B站等音视频分离源完整下载：新增 video 任务类型，yt-dlp 内部下载视频+音频流并借 imageio-ffmpeg 合并为完整视频；进度实时桥接，暂停/取消尽力中断",
-      "size": 76096005
-    },
-    {
-      "version": "2.4.0",
-      "url": "ferry-2.4.0.zip",
-      "sha256": "082f69f08b7bc680c2966ffe4f5c069762f8fb41382ec67bbf76e95efa3d7cd9",
-      "notes": "新增视频页面链接解析：粘贴 B站/YouTube 等页面链接，自动借 yt-dlp 提取真实媒体地址与标题；直链型源复用现有分段下载引擎，音视频分离源明确提示需安装 ffmpeg",
-      "size": 37173372
-    },
-    {
-      "version": "2.3.2",
-      "url": "ferry-2.3.2.zip",
-      "sha256": "beb12dcb5b4c038fbe6aaf9d13ae4cca4b43e7e9d0f0181e7cfd5bcdf5e13c32",
-      "notes": "修复启动大概率卡死（应用程序无响应）：js_api 暴露了 window 对象，pywebview 递归序列化时与 UI 线程互锁；改为私有引用。加载页改为自行轮询跳转，启动路径不再有同步跨线程调用；新增启动探针接口与回归测试",
-      "size": 28556189
-    },
-    {
-      "version": "2.3.1",
-      "url": "ferry-2.3.1.zip",
-      "sha256": "db37c5f6004fffbb4406d2c1482e4b60ff1e122fe012927dab85672257a7e251",
-      "notes": "更新链路健壮性：5xx/超时自动重试、网关 502/503/504 与 403/404 错误语义化、非 JSON 响应识别、校验用下载时快照、下载中不被检查打断；自更新脚本失败可诊断不再静默；启动优化：卡死实例自动接管、启动耗时从 20s+ 降到 1.5s 就绪",
-      "size": 28555056
-    },
-    {
-      "version": "2.3.0",
-      "url": "ferry-2.3.0.zip",
-      "sha256": "daa9b97736bf00e74bb99e100fed77f313f38a350bc986bc1441a38702388858",
-      "notes": "可读性重构：次要文字对比度提升到 AA、字号阶梯收敛为 7 档、控件高度/圆角统一；空状态改版（去掉 00 水印与常驻能力带）；设置分组层级与控件对齐，新增常驻「本机版本」行并修正版本状态文案；新增焦点陷阱与减少动效支持",
-      "size": 28549757
-    },
-    {
-      "version": "2.2.10",
-      "url": "ferry-2.2.10.zip",
-      "sha256": "6883b4ae6500a2bca00ec6514e2f0a7517b53819d62b56f72dc6a9c737091380",
-      "notes": "彻底去掉窗口顶部残留的透明边框带：WM_NCCALCSIZE 钩子被 pywebview 重设窗口过程冲掉后会自动重新挂载（守护线程），并修正最大化时窗口溢出屏幕的问题",
-      "size": 28548505
-    },
-    {
-      "version": "2.2.9",
-      "url": "ferry-2.2.9.zip",
-      "sha256": "3b46433267b25eb0b080b6ae1f66b542dc952edef117e1c048383259e7408bbe",
-      "notes": "窗口控制按钮重设计（占满标题栏高度、贴角、深色图形、关闭键悬停红底白叉）；新增单实例保护：重复启动自动唤起已有窗口，避免多实例争抢 WebView2 缓存导致挂起",
-      "size": 28546192
-    },
-    {
-      "version": "2.2.8",
-      "url": "ferry-2.2.8.zip",
-      "sha256": "492f0de1ce1d8fcc3fc338ad1d6d54f94691e2e539766b8762602ddbdd2c46f7",
-      "notes": "窗口按钮诊断与 64 位消息链路修复",
-      "size": 28544855
-    },
-    {
-      "version": "2.2.7",
-      "url": "ferry-2.2.7.zip",
-      "sha256": "65bb283b5ecd4ab1cddda9a6fd444ff7abcc1fad4908c60b1d1c7f8a2ec3cddf",
-      "notes": "修复 64 位指针溢出，边框移除生效",
-      "size": 28544780
-    },
-    {
-      "version": "2.2.6",
-      "url": "ferry-2.2.6.zip",
-      "sha256": "0033dbd658305002c32d929155b691bfc5c3640d6a2b9e44da5ac5b4f4735f35",
-      "notes": "去除系统边框：WM_NCCALCSIZE 归零非客户区，保留缩放热区",
-      "size": 28545017
-    },
-    {
-      "version": "2.2.5",
-      "url": "ferry-2.2.5.zip",
-      "sha256": "ba832c7b422fb12ec2f209d1a5d48b18e40b6103e99075335da74c3b18eeaa4b",
-      "notes": "修复缩放边缘丢失与拖拽线程编组，启动性能保持",
-      "size": 28544116
-    },
-    {
-      "version": "2.2.4",
-      "url": "ferry-2.2.4.zip",
-      "sha256": "3c453e37ef148c2ca6435cac5a11b7aeef5dc4002444594242b6c35b802ba878",
-      "notes": "修复拖拽失效：窗口控制编组回 UI 线程执行；补齐缩放边缘",
-      "size": 28541313
-    },
-    {
-      "version": "2.2.3",
-      "url": "ferry-2.2.3.zip",
-      "sha256": "a4cf44d3fac7755f90c32507b6f4fa7bc6b2158b0ed39bf0658eb12dd56e6c85",
-      "notes": "性能修复：窗口秒开（加载页先行）、原生拖拽不再卡顿/未响应、libtorrent 懒加载",
-      "size": 28541131
-    },
-    {
-      "version": "2.2.2",
-      "url": "ferry-2.2.2.zip",
-      "sha256": "aade5042619db82909e2012c10d3f4f0747dc00b4f581ce61d7efd4c5669cb24",
-      "notes": "修复自更新：默认数据目录含中文时更新脚本路径被写坏，现改用 PowerShell(UTF-8)；同时修复退出按钮、排队暂停、BT 继续、HLS 限速、文件名穿越、安装版本号。",
-      "size": 28510714
-    },
-    {
-      "version": "2.2.1",
-      "url": "ferry-2.2.1.zip",
-      "sha256": "9a52042258a5d29269e0e53ae3187ca456438cf2a738ab1d77c090f35574bba6",
-      "notes": "窗口秒开、原生拖拽不卡顿、libtorrent 懒加载",
-      "size": 28541868
-    },
-    {
-      "version": "2.2.0",
-      "url": "ferry-2.2.0.zip",
-      "sha256": "d8ef8fd7d71f2903a6b3f6d715cd9452879e8c39080b271d2e90f3abe0674b17",
-      "notes": "多版本更新选择、更新源一键导入、数据迁 D 盘",
-      "size": 28535135
-    },
-    {
-      "version": "2.0.0",
-      "url": "ferry-2.2.0.zip",
-      "sha256": "d8ef8fd7d71f2903a6b3f6d715cd9452879e8c39080b271d2e90f3abe0674b17",
-      "notes": "旧版占位（内容同 2.2.0，仅供回退流程测试）",
-      "size": 28535135
-    }
-  ]
+    "version":  "2.10.1",
+    "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.10.1/ferry-2.10.1.zip",
+    "sha256":  "171efb52fbe44be38078f96ae2c9af3a515aac22be830080a878a6daacba4817",
+    "notes":  "夸克网盘下载增强：使用夸克PC客户端UA绕过23018大文件限制、会话Cookie(__puus)自动刷新写回、默认连接数提升至16以配合CDN按连接限速满速下载",
+    "size":  120261750,
+    "versions":  [
+                     {
+                         "version":  "2.10.1",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.10.1/ferry-2.10.1.zip",
+                         "sha256":  "171efb52fbe44be38078f96ae2c9af3a515aac22be830080a878a6daacba4817",
+                         "notes":  "夸克网盘下载增强：使用夸克PC客户端UA绕过23018大文件限制、会话Cookie(__puus)自动刷新写回、默认连接数提升至16以配合CDN按连接限速满速下载",
+                         "size":  120261750
+                     },
+                     {
+                         "version":  "2.10.0",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.10.0/ferry-2.10.0.zip",
+                         "sha256":  "d2faabf186b6f4f4d346db9f9bafd1977c0d22eb96fbfb233e163956e0feec8c",
+                         "notes":  "夸克网盘分享批量下载：应用内扫码一键登录并自动保存 Cookie，支持复用/导入 Edge/Chrome 浏览器登录态；粘贴分享链接自动展开文件夹，勾选文件或子目录批量转存并加入多线程下载队列",
+                         "size":  120259631
+                     },
+                     {
+                         "version":  "2.9.0",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.9.0/ferry-2.9.0.zip",
+                         "sha256":  "c4e57e1d389d7c0c93829aa10c70db5a17c4a4df16d3e0e0c7d6adf1fd8be6a5",
+                         "notes":  "新增夸克网盘分享链接（pan.quark.cn/s/...）原生解析支持：自动识别分享目录与文件信息，在偏好设置配置个人夸克 Cookie 后即可直接提取直链多线程下载",
+                         "size":  120136603
+                     },
+                     {
+                         "version":  "2.8.8",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.8/ferry-2.8.8.zip",
+                         "sha256":  "256715c93ee933e1e78e5a72d075df5dedbac149e30de830a76e12f920e97702",
+                         "notes":  "彻底修复全网络环境自更新问题：1) 修复 Clash/Sing-box TUN 虚拟网卡（Fake-IP 198.18.0.0/15）误报「不能访问本机或内网地址」；2) 修复更新清单 gzip 响应被二次解压导致 Error -3 的底层 Bug；直连/系统代理/TUN 模式均可一键更新",
+                         "size":  120130763
+                     },
+                     {
+                         "version":  "2.8.7",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.7/ferry-2.8.7.zip",
+                         "sha256":  "4e9a6149294fd78941ed57b6b716d99e35a6903e13094697e5e136f666969522",
+                         "notes":  "修复 YouTube 视频下载报 HTTP Error 403: Forbidden 的问题（移除导致 403 的 android_vr/ios 强制客户端与桌面 UA 覆盖，改用 yt-dlp 原生免登录策略 + 403 自动回退）+ 修复 YouTube 链接偶发退化为普通网页直链失败的问题",
+                         "size":  120129039
+                     },
+                     {
+                         "version":  "2.8.6",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.6/ferry-2.8.6.zip",
+                         "sha256":  "d8f14a90bf0421d79f23ba011518cbbbbd62870e19d7de42c2f9879b1293e0d6",
+                         "notes":  "自更新全面支持国内免梯子自动加速：内置多路国内直连镜像自动切换（gh-proxy / hk.gh-proxy / jsDelivr）+ 跨镜像断点续传 + SHA-256 严格校验，不开代理也能直接检查并下载更新",
+                         "size":  120117180
+                     },
+                     {
+                         "version":  "2.8.5",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.5/ferry-2.8.5.zip",
+                         "sha256":  "4e8572151f7fcc24b8cf49a76e14ccc005356d10b6f1bc4def9cbe642ae565da",
+                         "notes":  "修复点击已完成任务「打开所在目录」按钮无法跳转到含空格/Emoji/特殊字符文件位置的问题（改用 Windows 原生 SHOpenFolderAndSelectItems 精确定位并选中文件）",
+                         "size":  120116047
+                     },
+                     {
+                         "version":  "2.8.4",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.4/ferry-2.8.4.zip",
+                         "sha256":  "51cb1b3d6a28e94c80c0063511753c48ebc96d709338d6a3df5ab5be845ccd78",
+                         "notes":  "修复开启梯子/系统代理时解析和下载抖音等国内视频 CDN 出现 ConnectError 的问题（国内视频 CDN 自动直连绕过海外代理，满速分段下载）",
+                         "size":  120114410
+                     },
+                     {
+                         "version":  "2.8.3",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.3/ferry-2.8.3.zip",
+                         "sha256":  "65e3326efc3d7b98cae82aaedc4b8e1141f68c82b611cfecc0a60940cdbd555f",
+                         "notes":  "新增抖音分享链接原生免登录解析（v.douyin.com / douyin.com 直出无水印高清视频与作者封面元数据，支持多线程分段加速）+ 原生 Win32 剪贴板快贴（彻底消除 WebView2 剪贴板权限弹窗）",
+                         "size":  120112904
+                     },
+                     {
+                         "version":  "2.8.2",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.2/ferry-2.8.2.zip",
+                         "sha256":  "c04e4a7c4f86b9e23c57ad75944f5fe11bacb752c18ef508651d3a3476cb2b75",
+                         "notes":  "修复桌面端「选择位置」与「选择文件」对话框点击无响应问题（修正 pywebview create_file_dialog 参数名与文件过滤器格式）",
+                         "size":  120103732
+                     },
+                     {
+                         "version":  "2.8.1",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.1/ferry-2.8.1.zip",
+                         "sha256":  "2bfa8a5d4f6066bfb5c9f6755b1838337b45ad1ea49ff1c1ca48c05fb02b12ae",
+                         "notes":  "修复 YouTube 链接解析 HTTP 403 失败问题（全部 YouTube 链接直走内置 yt-dlp+ffmpeg 引擎，支持免登录与清晰度选择）+ 代理栏自动识别本机系统代理与常见本地代理端口",
+                         "size":  120103699
+                     },
+                     {
+                         "version":  "2.8.0",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.8.0/ferry-2.8.0.zip",
+                         "sha256":  "ba69815dee0ffe6c4ebda70f607bc2fa338e41641b41bc672e9443646aaac3cb",
+                         "notes":  "YouTube 智能免登录模式（多客户端自动回退，公开视频无需账号）+ 下载页常驻保存位置选择栏与常用目录快捷切换 + 视频预览缩略图与画质选择（最佳/4K/1080P/720P/仅音频）+ 支持本地 Netscape cookies.txt 文件",
+                         "size":  120101625
+                     },
+                     {
+                         "version":  "2.7.4",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.4/ferry-2.7.4.zip",
+                         "sha256":  "58d533c9f0907612e2f3246129e21cdcfe611e57c7d42d63d802ec2cca56454c",
+                         "notes":  "大幅优化视频下载速度与响应体验：新增解析结果缓存与任务创建即时 SSE 广播（点击下载秒出卡片，消除重复解析等待）；视频下载启用 8–16 路并发分片 + 10MB 分块抗限速 + 自动复用系统代理 + 多流进度/总大小精确估算",
+                         "size":  120093692
+                     },
+                     {
+                         "version":  "2.7.3",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.3/ferry-2.7.3.zip",
+                         "sha256":  "01df3f0ecdc66ab4664aaaaf33e6d5d7b36e2f9d86e341684e3991f9e8f3fd95",
+                         "notes":  "自更新下载支持 HTTP Range 断点续传与 6 次断线自动重试，彻底解决跨网/直连 GitHub 下载大更新包时 ReadError 中断失败问题；下载失败后保留断点并支持一键重试下载",
+                         "size":  120090775
+                     },
+                     {
+                         "version":  "2.7.2",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.2/ferry-2.7.2.zip",
+                         "sha256":  "60ea82bdee88161ff8cc4dab058ae004d2552febc8ff80ac444a618510cffd99",
+                         "notes":  "彻底修复 Windows 10 窗口四角锯齿/残缺与缩放闪动问题：移除 GDI 1-bit 圆角裁切与冲突外描边，Win10 保持原生 DWM 阴影干净外框 + 内部 Arc 卡片 16px 抗锯齿圆角；Win11 自动启用系统 DWM 硬件圆角",
+                         "size":  120088282
+                     },
+                     {
+                         "version":  "2.7.1",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.1/ferry-2.7.1.zip",
+                         "sha256":  "f09d081b27fc460d891572d8a25ab3d89c927f7a4040bc9836cf9b9d0e812d30",
+                         "notes":  "修复填入新更新源后直接点检查更新无反馈的问题（自动带入并保存输入框地址，无论成功/最新/失败均即时弹窗提示）；新增全自动更新检测（启动 4 秒自动检查、每 4 小时静默复查，发现新版本后标题栏出现醒目更新胶囊并弹提示）",
+                         "size":  120089963
+                     },
+                     {
+                         "version":  "2.7.0",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.7.0/ferry-2.7.0.zip",
+                         "sha256":  "b6e61595562cc0faf8763eb6b54473e47b16ef52b043be6120fd7b4090ba30a3",
+                         "notes":  "默认更新源全面切换至 GitHub（支持旧版自动平滑迁移）；新增原生防闪烁圆角窗口（Win11 DWM 硬件圆角 / Win10 UI 线程缩放同步圆角，最大化自动切回直角）；安装器支持自由选择任意盘符目录",
+                         "size":  120087822
+                     },
+                     {
+                         "version":  "2.6.0",
+                         "url":  "https://github.com/yxmzlyr/ferry-downloader/releases/download/v2.6.0/ferry-2.6.0.zip",
+                         "sha256":  "3f3645a20382bdf6a1d4c99e21b83e26adf9b8416cf2aafe290e208d414d9cbf",
+                         "notes":  "全新 Arc Studio Bento 顶栏双列卡片布局与 5 套实时切换皮肤（极光画框/曜石线框/霜璃浅昼/雾碳流光/纸墨报刊）；新增任务搜索、类型筛选、排序、一键批量控制、快捷限速、单任务限速与重新探测、剪贴板快贴/拖拽导入、右键菜单及代理热生效",
+                         "size":  120083882
+                     },
+                     {
+                         "version":  "2.5.4",
+                         "url":  "ferry-2.5.4.zip",
+                         "sha256":  "22abf50dc70c1ac12355b01eae13d65fa9e2ef5c37bd5316dae1491519977c02",
+                         "notes":  "视频下载模块：代理支持(境外平台)、下载前选目录并记住、视频模块规格文档",
+                         "size":  120106552
+                     },
+                     {
+                         "version":  "2.5.3",
+                         "url":  "ferry-2.5.3.zip",
+                         "sha256":  "02316bc5af22a5ff77e90edb18683274e837c05811c333541ca85dba982c2bc1",
+                         "notes":  "下载能力增强：链接解析框架(网盘/中转页识别+网页误判防护+重定向回写)；蓝奏云解析(纯Python acw_sc__v2+浏览器兜底下载)",
+                         "size":  120099992
+                     },
+                     {
+                         "version":  "2.5.2",
+                         "url":  "ferry-2.5.2.zip",
+                         "sha256":  "61ea75129b1354e2d12ab3777db7cb9ca0c41ad307a81865929dfe31af2411fb",
+                         "notes":  "修复 cryptography 原生组件缺失导致后端无法启动(改为按需加载,不再拖垮整体)；安装器/自更新增加关键文件校验,缺文件不再重启",
+                         "size":  76102862
+                     },
+                     {
+                         "version":  "2.5.1",
+                         "url":  "ferry-2.5.1.zip",
+                         "sha256":  "239adcb0383e7780ff700f400a561436155c561995283daea70c7c24f9a70416",
+                         "notes":  "修复启动卡住无提示(错误可见/自动重试/超时放宽)；安装器重做(可见流程+完整性校验+失败回滚)",
+                         "size":  76102429
+                     },
+                     {
+                         "version":  "2.5.0",
+                         "url":  "ferry-2.5.0.zip",
+                         "sha256":  "b14572ba09c579c0486178cfb80cf468145a89329e76f71201fb19bd7f6f5804",
+                         "notes":  "新增浏览器Cookie同步(解锁大会员高码率)；修复老版本升级缺列崩溃；修复HLS引号内逗号误切",
+                         "size":  76098375
+                     },
+                     {
+                         "version":  "2.4.1",
+                         "url":  "ferry-2.4.1.zip",
+                         "sha256":  "a03f776dd376e26b183b1ea4c1a4d3d08301ede032e09a6c94deda181f75ff7f",
+                         "notes":  "B站等音视频分离源完整下载：新增 video 任务类型，yt-dlp 内部下载视频+音频流并借 imageio-ffmpeg 合并为完整视频；进度实时桥接，暂停/取消尽力中断",
+                         "size":  76096005
+                     },
+                     {
+                         "version":  "2.4.0",
+                         "url":  "ferry-2.4.0.zip",
+                         "sha256":  "082f69f08b7bc680c2966ffe4f5c069762f8fb41382ec67bbf76e95efa3d7cd9",
+                         "notes":  "新增视频页面链接解析：粘贴 B站/YouTube 等页面链接，自动借 yt-dlp 提取真实媒体地址与标题；直链型源复用现有分段下载引擎，音视频分离源明确提示需安装 ffmpeg",
+                         "size":  37173372
+                     },
+                     {
+                         "version":  "2.3.2",
+                         "url":  "ferry-2.3.2.zip",
+                         "sha256":  "beb12dcb5b4c038fbe6aaf9d13ae4cca4b43e7e9d0f0181e7cfd5bcdf5e13c32",
+                         "notes":  "修复启动大概率卡死（应用程序无响应）：js_api 暴露了 window 对象，pywebview 递归序列化时与 UI 线程互锁；改为私有引用。加载页改为自行轮询跳转，启动路径不再有同步跨线程调用；新增启动探针接口与回归测试",
+                         "size":  28556189
+                     },
+                     {
+                         "version":  "2.3.1",
+                         "url":  "ferry-2.3.1.zip",
+                         "sha256":  "db37c5f6004fffbb4406d2c1482e4b60ff1e122fe012927dab85672257a7e251",
+                         "notes":  "更新链路健壮性：5xx/超时自动重试、网关 502/503/504 与 403/404 错误语义化、非 JSON 响应识别、校验用下载时快照、下载中不被检查打断；自更新脚本失败可诊断不再静默；启动优化：卡死实例自动接管、启动耗时从 20s+ 降到 1.5s 就绪",
+                         "size":  28555056
+                     },
+                     {
+                         "version":  "2.3.0",
+                         "url":  "ferry-2.3.0.zip",
+                         "sha256":  "daa9b97736bf00e74bb99e100fed77f313f38a350bc986bc1441a38702388858",
+                         "notes":  "可读性重构：次要文字对比度提升到 AA、字号阶梯收敛为 7 档、控件高度/圆角统一；空状态改版（去掉 00 水印与常驻能力带）；设置分组层级与控件对齐，新增常驻「本机版本」行并修正版本状态文案；新增焦点陷阱与减少动效支持",
+                         "size":  28549757
+                     },
+                     {
+                         "version":  "2.2.10",
+                         "url":  "ferry-2.2.10.zip",
+                         "sha256":  "6883b4ae6500a2bca00ec6514e2f0a7517b53819d62b56f72dc6a9c737091380",
+                         "notes":  "彻底去掉窗口顶部残留的透明边框带：WM_NCCALCSIZE 钩子被 pywebview 重设窗口过程冲掉后会自动重新挂载（守护线程），并修正最大化时窗口溢出屏幕的问题",
+                         "size":  28548505
+                     },
+                     {
+                         "version":  "2.2.9",
+                         "url":  "ferry-2.2.9.zip",
+                         "sha256":  "3b46433267b25eb0b080b6ae1f66b542dc952edef117e1c048383259e7408bbe",
+                         "notes":  "窗口控制按钮重设计（占满标题栏高度、贴角、深色图形、关闭键悬停红底白叉）；新增单实例保护：重复启动自动唤起已有窗口，避免多实例争抢 WebView2 缓存导致挂起",
+                         "size":  28546192
+                     },
+                     {
+                         "version":  "2.2.8",
+                         "url":  "ferry-2.2.8.zip",
+                         "sha256":  "492f0de1ce1d8fcc3fc338ad1d6d54f94691e2e539766b8762602ddbdd2c46f7",
+                         "notes":  "窗口按钮诊断与 64 位消息链路修复",
+                         "size":  28544855
+                     },
+                     {
+                         "version":  "2.2.7",
+                         "url":  "ferry-2.2.7.zip",
+                         "sha256":  "65bb283b5ecd4ab1cddda9a6fd444ff7abcc1fad4908c60b1d1c7f8a2ec3cddf",
+                         "notes":  "修复 64 位指针溢出，边框移除生效",
+                         "size":  28544780
+                     },
+                     {
+                         "version":  "2.2.6",
+                         "url":  "ferry-2.2.6.zip",
+                         "sha256":  "0033dbd658305002c32d929155b691bfc5c3640d6a2b9e44da5ac5b4f4735f35",
+                         "notes":  "去除系统边框：WM_NCCALCSIZE 归零非客户区，保留缩放热区",
+                         "size":  28545017
+                     },
+                     {
+                         "version":  "2.2.5",
+                         "url":  "ferry-2.2.5.zip",
+                         "sha256":  "ba832c7b422fb12ec2f209d1a5d48b18e40b6103e99075335da74c3b18eeaa4b",
+                         "notes":  "修复缩放边缘丢失与拖拽线程编组，启动性能保持",
+                         "size":  28544116
+                     },
+                     {
+                         "version":  "2.2.4",
+                         "url":  "ferry-2.2.4.zip",
+                         "sha256":  "3c453e37ef148c2ca6435cac5a11b7aeef5dc4002444594242b6c35b802ba878",
+                         "notes":  "修复拖拽失效：窗口控制编组回 UI 线程执行；补齐缩放边缘",
+                         "size":  28541313
+                     },
+                     {
+                         "version":  "2.2.3",
+                         "url":  "ferry-2.2.3.zip",
+                         "sha256":  "a4cf44d3fac7755f90c32507b6f4fa7bc6b2158b0ed39bf0658eb12dd56e6c85",
+                         "notes":  "性能修复：窗口秒开（加载页先行）、原生拖拽不再卡顿/未响应、libtorrent 懒加载",
+                         "size":  28541131
+                     },
+                     {
+                         "version":  "2.2.2",
+                         "url":  "ferry-2.2.2.zip",
+                         "sha256":  "aade5042619db82909e2012c10d3f4f0747dc00b4f581ce61d7efd4c5669cb24",
+                         "notes":  "修复自更新：默认数据目录含中文时更新脚本路径被写坏，现改用 PowerShell(UTF-8)；同时修复退出按钮、排队暂停、BT 继续、HLS 限速、文件名穿越、安装版本号。",
+                         "size":  28510714
+                     },
+                     {
+                         "version":  "2.2.1",
+                         "url":  "ferry-2.2.1.zip",
+                         "sha256":  "9a52042258a5d29269e0e53ae3187ca456438cf2a738ab1d77c090f35574bba6",
+                         "notes":  "窗口秒开、原生拖拽不卡顿、libtorrent 懒加载",
+                         "size":  28541868
+                     },
+                     {
+                         "version":  "2.2.0",
+                         "url":  "ferry-2.2.0.zip",
+                         "sha256":  "d8ef8fd7d71f2903a6b3f6d715cd9452879e8c39080b271d2e90f3abe0674b17",
+                         "notes":  "多版本更新选择、更新源一键导入、数据迁 D 盘",
+                         "size":  28535135
+                     },
+                     {
+                         "version":  "2.0.0",
+                         "url":  "ferry-2.2.0.zip",
+                         "sha256":  "d8ef8fd7d71f2903a6b3f6d715cd9452879e8c39080b271d2e90f3abe0674b17",
+                         "notes":  "旧版占位（内容同 2.2.0，仅供回退流程测试）",
+                         "size":  28535135
+                     }
+                 ]
 }

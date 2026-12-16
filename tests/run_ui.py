@@ -21,6 +21,7 @@ def main() -> None:
     sys.path.insert(0, str(ROOT / "tests"))
     os.environ["FERRY_TEST_ROOT"] = str(BASE)
     os.environ["FERRY_DATA_DIR"] = str(BASE / "app")
+    os.environ["FERRY_TEST_ALLOW_LOCAL_URLS"] = "1"
 
     import http_fixture_server as fix  # noqa: E402
 

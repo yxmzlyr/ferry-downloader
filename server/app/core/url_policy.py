@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import socket
 from urllib.parse import urlsplit
 
@@ -41,6 +42,9 @@ async def validate_public_http_url(url: str) -> str:
             raise ValueError("只支持有效的 HTTP/HTTPS 地址")
         if parsed.username or parsed.password:
             raise ValueError("地址不能包含用户名或密码")
+        # 自动化测试专用的本地夹具开关；默认不设置，生产行为保持只允许公网地址。
+        if os.environ.get("FERRY_TEST_ALLOW_LOCAL_URLS") == "1":
+            return url.strip()
         host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
         if host == "localhost" or any(host.endswith(s) for s in _LOCAL_SUFFIXES[1:]):
             raise DownloadError("后台订阅和更新请求不能访问本机或内网地址")

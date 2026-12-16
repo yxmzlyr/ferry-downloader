@@ -47,6 +47,138 @@ const pickingCookie = ref(false);
 const detectingProxy = ref(false);
 const detectedProxy = ref(null);
 const importing = ref(false);
+const quarkStatus = ref({ logged_in: false, cookie_present: false, source: "", nickname: "", message: "", loading: true });
+const quarkBusy = ref(false);
+const quarkQr = ref(null);
+const quarkImportBrowser = ref(draft.cookie_browser && draft.cookie_browser !== "" ? draft.cookie_browser : "edge");
+const quarkBrowserOptions = [
+  { value: "edge", label: "Edge" },
+  { value: "chrome", label: "Chrome" },
+  { value: "firefox", label: "Firefox" },
+  { value: "brave", label: "Brave" },
+];
+const showManualQuark = ref(false);
+let quarkPollTimer = null;
+let quarkPolling = false;
+
+function stopQuarkPoll() {
+  if (quarkPollTimer) {
+    window.clearInterval(quarkPollTimer);
+    quarkPollTimer = null;
+  }
+}
+
+async function refreshQuarkStatus() {
+  try {
+    const res = await api.quarkStatus();
+    quarkStatus.value = { ...(res || {}), logged_in: Boolean(res?.logged_in), loading: false };
+  } catch (error) {
+    quarkStatus.value = { ...quarkStatus.value, loading: false, message: error.message || "夸克登录状态检测失败" };
+  }
+}
+
+async function syncQuarkCookie() {
+  try {
+    const fresh = await api.settings();
+    draft.quark_cookie = fresh?.quark_cookie || "";
+  } catch {
+    /* 状态刷新失败时保留当前值 */
+  }
+}
+
+async function startQuarkLogin() {
+  if (quarkBusy.value) return;
+  quarkBusy.value = true;
+  stopQuarkPoll();
+  try {
+    const res = await api.quarkQrStart();
+    quarkQr.value = {
+      sessionId: res.session_id,
+      image: res.image,
+      message: res.message || "请使用夸克 App 扫码登录",
+      status: "waiting",
+    };
+    quarkPollTimer = window.setInterval(pollQuarkLogin, 1800);
+  } catch (error) {
+    quarkBusy.value = false;
+    emit("notify", error.message || "获取二维码失败", "bad");
+  }
+}
+
+async function pollQuarkLogin() {
+  if (!quarkQr.value || quarkPolling) return;
+  quarkPolling = true;
+  try {
+    const res = await api.quarkQrPoll(quarkQr.value.sessionId);
+    if (res.status === "success") {
+      stopQuarkPoll();
+      quarkQr.value = null;
+      quarkBusy.value = false;
+      await syncQuarkCookie();
+      await refreshQuarkStatus();
+      emit("notify", res.nickname ? `夸克登录成功：${res.nickname}` : "夸克登录成功，登录态已保存", "ok");
+      return;
+    }
+    if (quarkQr.value) {
+      quarkQr.value = { ...quarkQr.value, message: res.message || quarkQr.value.message, status: res.status || "waiting" };
+    }
+    if (res.status === "expired" || res.status === "error") {
+      stopQuarkPoll();
+      quarkBusy.value = false;
+    }
+  } catch (error) {
+    if (quarkQr.value) {
+      quarkQr.value = { ...quarkQr.value, message: error.message || "查询登录状态失败，稍后自动重试" };
+    }
+  } finally {
+    quarkPolling = false;
+  }
+}
+
+function cancelQuarkLogin() {
+  stopQuarkPoll();
+  quarkQr.value = null;
+  quarkBusy.value = false;
+}
+
+async function importQuarkBrowser() {
+  if (quarkBusy.value) return;
+  quarkBusy.value = true;
+  try {
+    const res = await api.quarkImport(quarkImportBrowser.value);
+    await syncQuarkCookie();
+    await refreshQuarkStatus();
+    if (!draft.cookie_browser) draft.cookie_browser = quarkImportBrowser.value;
+    emit("notify", res.message || "已导入夸克登录态", "ok");
+  } catch (error) {
+    emit("notify", error.message || "导入浏览器 Cookie 失败", "bad");
+  } finally {
+    quarkBusy.value = false;
+  }
+}
+
+async function logoutQuark() {
+  if (quarkBusy.value) return;
+  quarkBusy.value = true;
+  try {
+    await api.quarkLogout();
+    draft.quark_cookie = "";
+    quarkQr.value = null;
+    stopQuarkPoll();
+    await refreshQuarkStatus();
+    emit("notify", "已清除夸克登录态", "ok");
+  } catch (error) {
+    emit("notify", error.message || "清除登录态失败", "bad");
+  } finally {
+    quarkBusy.value = false;
+  }
+}
+
+onBeforeUnmount(() => {
+  stopQuarkPoll();
+  stopPoll();
+});
+
 
 const proxyHint = computed(() => {
   if (draft.proxy.trim()) return "已手动指定代理；留空可恢复每台电脑自动识别";
@@ -83,6 +215,7 @@ onMounted(async () => {
     update_source: props.settings.update_source || draft.update_source,
   });
   runDetectProxy(false);
+  refreshQuarkStatus();
   await refreshUpdate();
   pickedVersion.value = upd.value?.target || upd.value?.latest || "";
   if (props.focusUpdate && updateSectionRef.value) {
@@ -601,18 +734,52 @@ function save() {
             </button>
           </div>
         </div>
-        <div class="row">
+        <div class="row quark-row">
           <div class="label">
-            <span>夸克网盘 Cookie</span>
-            <small>可选：浏览器登录 pan.quark.cn 后复制 Cookie 填入，即可直接解析并下载夸克分享链接</small>
+            <span>夸克网盘</span>
+            <small>扫码登录或复用本机浏览器会话；解析分享链接后可展开文件夹、批量勾选加入下载</small>
+          </div>
+          <div class="control wide quark-actions">
+            <div class="quark-status" :class="{ on: quarkStatus.logged_in }">
+              <span class="quark-dot" />
+              <span>{{ quarkStatus.loading ? "检测中…" : quarkStatus.logged_in ? `已登录${quarkStatus.nickname ? " · " + quarkStatus.nickname : ""}` : "未登录" }}</span>
+            </div>
+            <div class="quark-btns">
+              <button type="button" class="mini hot" :disabled="quarkBusy" @click="startQuarkLogin">{{ quarkQr ? "等待扫码…" : quarkBusy ? "准备中…" : "一键登录夸克" }}</button>
+              <select v-model="quarkImportBrowser" class="text sel quark-sel" :disabled="quarkBusy" aria-label="选择要导入 Cookie 的浏览器">
+                <option v-for="opt in quarkBrowserOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+              </select>
+              <button type="button" class="mini" :disabled="quarkBusy" @click="importQuarkBrowser">导入浏览器 Cookie</button>
+              <button v-if="quarkStatus.logged_in || draft.quark_cookie" type="button" class="ghost mini-ghost" :disabled="quarkBusy" @click="logoutQuark">清除登录态</button>
+            </div>
+          </div>
+        </div>
+        <p v-if="quarkStatus.message && !quarkQr" class="quark-hint micro">{{ quarkStatus.message }}</p>
+        <div v-if="quarkQr" class="quark-qr-box">
+          <img class="quark-qr" :src="quarkQr.image" alt="夸克登录二维码" />
+          <div class="quark-qr-info">
+            <strong>用夸克 App 扫码登录</strong>
+            <p>{{ quarkQr.message }}</p>
+            <p class="micro">二维码约 5 分钟内有效；扫码确认后自动保存到本机，不需要手动复制 Cookie。</p>
+            <button type="button" class="ghost" @click="cancelQuarkLogin">关闭二维码</button>
+          </div>
+        </div>
+        <div class="row quark-manual-row">
+          <div class="label">
+            <span>手动填写 Cookie（可选）</span>
+            <small>{{ draft.quark_cookie ? "当前已有登录态，可在下方替换或清除" : "不使用扫码，或需要手工替换登录态时填写" }}</small>
           </div>
           <div class="control wide">
-            <input
-              v-model="draft.quark_cookie"
-              class="text"
-              spellcheck="false"
-              placeholder="可选：填入 pan.quark.cn 的 Cookie 字符串"
-            />
+            <button type="button" class="ghost" @click="showManualQuark = !showManualQuark">{{ showManualQuark ? "收起" : "展开" }}</button>
+          </div>
+        </div>
+        <div v-if="showManualQuark" class="row quark-manual">
+          <div class="label">
+            <span>夸克网盘 Cookie</span>
+            <small>浏览器登录 pan.quark.cn 后复制的 Cookie 字符串（与上方扫码登录二选一即可）</small>
+          </div>
+          <div class="control wide">
+            <input v-model="draft.quark_cookie" class="text" type="password" autocomplete="off" spellcheck="false" placeholder="可选：填入 pan.quark.cn 的 Cookie 字符串" />
           </div>
         </div>
         <div class="row">
@@ -896,5 +1063,97 @@ function save() {
 }
 .primary:hover {
   background: var(--btn-bg-hover);
+}
+
+.quark-actions {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.quark-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.quark-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-4, #999);
+  flex: none;
+}
+.quark-status.on {
+  color: var(--ok, #15803d);
+}
+.quark-status.on .quark-dot {
+  background: var(--ok, #22c55e);
+}
+.quark-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.quark-sel {
+  min-width: 86px;
+  width: auto;
+  padding-right: 6px;
+}
+.mini-ghost {
+  height: var(--h-md);
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+}
+.quark-hint {
+  margin: 0;
+  padding: 4px 0 8px;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--rule);
+}
+.quark-qr-box {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.quark-qr {
+  width: 168px;
+  height: 168px;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fffdf7;
+}
+.quark-qr-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.quark-qr-info strong {
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+.quark-qr-info p {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.quark-qr-info .ghost {
+  margin-top: 4px;
+}
+.quark-manual-row {
+  border-bottom: 1px solid var(--rule);
+}
+.quark-manual {
+  border-bottom: 0;
 }
 </style>

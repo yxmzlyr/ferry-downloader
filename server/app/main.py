@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api import quark as quark_api
 from .api import settings as settings_api
 from .api import subscriptions as subscriptions_api
 from .api import system as system_api
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(system_api.router)
     app.include_router(subscriptions_api.router)
     app.include_router(update_api.router)
+    app.include_router(quark_api.router)
 
     if WEB_DIST.exists():
         app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")

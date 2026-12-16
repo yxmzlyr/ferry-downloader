@@ -4,7 +4,7 @@ import AppIcon from "./AppIcon.vue";
 import AdvancedOptions from "./AdvancedOptions.vue";
 import Stepper from "./ui/Stepper.vue";
 import { api } from "../api";
-import { extractUrls, formatBytes, formatDuration, formatSpeed, kindMeta } from "../utils/format";
+import { extractQuarkPasscode, extractUrls, formatBytes, formatDuration, formatSpeed, isQuarkShareUrl, kindMeta } from "../utils/format";
 
 const props = defineProps({
   settings: { type: Object, default: () => ({}) },
@@ -25,8 +25,15 @@ const checksum = ref("");
 const referer = ref("");
 const cookie = ref("");
 const quality = ref("best");
+const quarkShare = ref(null);
+const quarkSourceUrl = ref("");
+const quarkPasscode = ref("");
+const quarkHistory = ref([]);
+const quarkSelected = ref({});
+const quarkLoading = ref(false);
 
 const urls = computed(() => extractUrls(text.value));
+const isQuarkShare = computed(() => isQuarkShareUrl(urls.value[0]));
 
 const detectedKind = computed(() => {
   const first = urls.value[0];
@@ -38,7 +45,159 @@ const detectedKind = computed(() => {
   if (path.endsWith(".torrent")) return "torrent";
   return "http";
 });
-const kindLabel = computed(() => kindMeta(detectedKind.value).label);
+const kindLabel = computed(() => (isQuarkShare.value ? "夸克分享" : kindMeta(detectedKind.value).label));
+
+const quarkPath = computed(() => {
+  const path = [{ fid: "0", name: "分享根目录" }];
+  for (const item of quarkHistory.value) path.push({ fid: item.fid, name: item.name });
+  return path;
+});
+const quarkSelectedList = computed(() => Object.values(quarkSelected.value));
+const quarkSelectedCount = computed(() => quarkSelectedList.value.length);
+const quarkSelectedSize = computed(() =>
+  quarkSelectedList.value.reduce((sum, item) => sum + (item.is_dir ? 0 : Number(item.size) || 0), 0),
+);
+const quarkAllSelected = computed(() => {
+  const items = quarkShare.value?.items || [];
+  return items.length > 0 && items.every((item) => Boolean(quarkSelected.value[quarkKey(item)]));
+});
+
+function quarkKey(item) {
+  return `${item.parent_fid || "0"}:${item.fid}`;
+}
+
+function clearQuark() {
+  quarkShare.value = null;
+  quarkSourceUrl.value = "";
+  quarkPasscode.value = "";
+  quarkHistory.value = [];
+  quarkSelected.value = {};
+}
+
+async function loadQuarkDir(fid, history) {
+  quarkLoading.value = true;
+  try {
+    const data = await api.quarkList({
+      url: quarkSourceUrl.value,
+      passcode: quarkPasscode.value,
+      pdir_fid: fid,
+    });
+    quarkShare.value = data;
+    quarkHistory.value = history;
+  } catch (err) {
+    emit("notify", err.message || "打开夸克文件夹失败", "bad");
+  } finally {
+    quarkLoading.value = false;
+  }
+}
+
+async function probeQuark() {
+  const url = urls.value[0];
+  if (!url) return null;
+  probing.value = true;
+  error.value = "";
+  result.value = null;
+  clearQuark();
+  quarkSourceUrl.value = url;
+  quarkPasscode.value = extractQuarkPasscode(text.value, url);
+  try {
+    const data = await api.quarkList({ url, passcode: quarkPasscode.value, pdir_fid: "0" });
+    quarkSelected.value = {};
+    connections.value = Math.min(Number(props.settings.connections) || 8, 32);
+    // 分享根目录只有一个文件夹时直接展开，粘贴链接后立刻看到里面的文件清单
+    const onlyFolder = data.items?.length === 1 && data.items[0].is_dir ? data.items[0] : null;
+    if (onlyFolder) {
+      try {
+        const sub = await api.quarkList({
+          url,
+          passcode: quarkPasscode.value,
+          pdir_fid: onlyFolder.fid,
+        });
+        quarkShare.value = sub;
+        quarkHistory.value = [{ fid: onlyFolder.fid, name: onlyFolder.name }];
+        return sub;
+      } catch {
+        /* 子目录读取失败时仍保留根目录条目供重试 */
+      }
+    }
+    quarkShare.value = data;
+    quarkHistory.value = [];
+    return data;
+  } catch (err) {
+    error.value = err.message || "夸克分享解析失败";
+    return null;
+  } finally {
+    probing.value = false;
+  }
+}
+
+async function openQuarkFolder(item) {
+  if (quarkLoading.value) return;
+  await loadQuarkDir(item.fid, [...quarkHistory.value, { fid: item.fid, name: item.name }]);
+}
+
+async function goQuarkCrumb(index) {
+  if (quarkLoading.value) return;
+  const target = quarkPath.value[index];
+  if (!target) return;
+  const nextHistory = index === 0 ? [] : quarkHistory.value.slice(0, index);
+  await loadQuarkDir(target.fid, nextHistory);
+}
+
+function toggleQuarkItem(item) {
+  const next = { ...quarkSelected.value };
+  const key = quarkKey(item);
+  if (next[key]) delete next[key];
+  else next[key] = item;
+  quarkSelected.value = next;
+}
+
+function toggleQuarkAll() {
+  const next = { ...quarkSelected.value };
+  const items = quarkShare.value?.items || [];
+  if (quarkAllSelected.value) {
+    for (const item of items) delete next[quarkKey(item)];
+  } else {
+    for (const item of items) next[quarkKey(item)] = item;
+  }
+  quarkSelected.value = next;
+}
+
+async function downloadQuarkSelected() {
+  if (submitting.value) return;
+  const items = quarkSelectedList.value;
+  if (!items.length) {
+    emit("notify", "请先勾选要下载的文件或文件夹", "info");
+    return;
+  }
+  submitting.value = true;
+  try {
+    const res = await api.quarkDownload({
+      url: quarkSourceUrl.value,
+      passcode: quarkPasscode.value,
+      items: items.map((item) => ({
+        fid: item.fid,
+        parent_fid: item.parent_fid || "0",
+        is_dir: Boolean(item.is_dir),
+      })),
+      directory: effectiveDir.value || undefined,
+      connections: connections.value,
+      start: true,
+    });
+    if (res?.created?.length) {
+      emit("notify", res.message || `已加入 ${res.created.length} 个下载任务`, "ok");
+      if (effectiveDir.value) rememberDir(effectiveDir.value);
+    } else {
+      emit("notify", res?.message || "未创建下载任务", "bad");
+    }
+    if (res?.errors?.length) emit("notify", res.errors[0], "bad");
+    quarkSelected.value = {};
+  } catch (err) {
+    emit("notify", err.message || "加入下载失败", "bad");
+  } finally {
+    submitting.value = false;
+  }
+}
 
 const sourceList = computed(() =>
   (result.value?.mirrors || []).filter(
@@ -83,6 +242,9 @@ async function probe() {
     error.value = "请先粘贴 http / https / 磁力链接";
     return null;
   }
+  if (isQuarkShareUrl(list[0])) {
+    return probeQuark();
+  }
   probing.value = true;
   error.value = "";
   result.value = null;
@@ -116,6 +278,15 @@ function collectHeaders() {
 
 async function submit() {
   if (submitting.value) return;
+  if (isQuarkShare.value || quarkShare.value) {
+    if (!quarkShare.value) {
+      // 首次回车只解析并展开文件列表，由用户在面板里勾选后再点下载
+      await probe();
+      return;
+    }
+    await downloadQuarkSelected();
+    return;
+  }
   if (!result.value) {
     await probe();
     return;
@@ -149,6 +320,7 @@ async function submit() {
 function reset() {
   text.value = "";
   result.value = null;
+  clearQuark();
   quality.value = "best";
   customName.value = "";
   checksum.value = "";
@@ -222,6 +394,7 @@ async function onDrop(ev) {
 watch(text, (value) => {
   if (error.value) error.value = "";
   if (result.value && !value.trim()) result.value = null;
+  if (quarkShare.value && (!value.trim() || urls.value[0] !== quarkSourceUrl.value)) clearQuark();
   resizeInput();
 });
 
@@ -372,7 +545,7 @@ defineExpose({
 <template>
   <section
     class="composer"
-    :data-armed="Boolean(result)"
+    :data-armed="Boolean(result || quarkShare)"
     :class="{ dragging }"
     @dragover.prevent="dragging = true"
     @dragleave.self="dragging = false"
@@ -400,7 +573,7 @@ defineExpose({
       <button v-if="result" class="paste-btn" type="button" @click="reset">清空</button>
       <button class="submit" type="button" :disabled="probing || submitting" @click="submit">
         <span v-if="probing || submitting" class="spin" />
-        <template v-else>{{ result ? "开始下载" : "解析" }}</template>
+        <template v-else>{{ result ? "开始下载" : quarkShare ? `下载选中${quarkSelectedCount ? ` (${quarkSelectedCount})` : ""}` : "解析" }}</template>
       </button>
     </div>
 
@@ -451,6 +624,67 @@ defineExpose({
     </p>
 
     <p v-if="error" class="error"><AppIcon name="alert" :size="12" />{{ error }}</p>
+
+    <div v-if="quarkShare" class="quark-panel">
+      <div class="quark-head">
+        <div class="quark-title">
+          <AppIcon name="folder" :size="15" />
+          <strong :title="quarkShare.title">{{ quarkShare.title || "夸克分享" }}</strong>
+          <span class="micro">{{ quarkShare.items.length }} 项</span>
+        </div>
+        <div class="quark-head-actions">
+          <span class="micro">已选 {{ quarkSelectedCount }} 项<template v-if="quarkSelectedSize"> · {{ formatBytes(quarkSelectedSize) }}</template></span>
+          <button type="button" class="ghost micro" @click="toggleQuarkAll">{{ quarkAllSelected ? "取消全选" : "全选当前" }}</button>
+        </div>
+      </div>
+      <div class="quark-crumbs">
+        <button
+          v-for="(crumb, idx) in quarkPath"
+          :key="crumb.fid + idx"
+          type="button"
+          class="crumb"
+          :class="{ current: idx === quarkPath.length - 1 }"
+          @click="goQuarkCrumb(idx)"
+        >
+          {{ crumb.name }}
+        </button>
+      </div>
+      <div class="quark-list" :class="{ loading: quarkLoading || probing }">
+        <div v-for="item in quarkShare.items" :key="item.fid" class="quark-item">
+          <input
+            type="checkbox"
+            :checked="Boolean(quarkSelected[quarkKey(item)])"
+            :aria-label="`选择 ${item.name}`"
+            @change="toggleQuarkItem(item)"
+          />
+          <button
+            v-if="item.is_dir"
+            type="button"
+            class="quark-name folder"
+            :title="item.name"
+            @click="openQuarkFolder(item)"
+          >
+            <AppIcon name="folder" :size="14" />
+            <span>{{ item.name }}</span>
+          </button>
+          <span v-else class="quark-name" :title="item.name">
+            <AppIcon name="file" :size="14" />
+            <span>{{ item.name }}</span>
+          </span>
+          <span class="quark-size mono">{{ item.is_dir ? "文件夹" : formatBytes(item.size) }}</span>
+        </div>
+        <p v-if="!quarkShare.items.length" class="quark-empty">此文件夹为空</p>
+      </div>
+      <div class="quark-foot">
+        <span class="micro">
+          {{ quarkShare.truncated ? "条目较多，仅显示前 10000 项" : "勾选文件或文件夹后加入 Ferry 下载队列；文件夹会自动展开，转存到你的夸克网盘根目录" }}
+        </span>
+        <div class="conns">
+          <span class="micro">每任务连接</span>
+          <Stepper v-model="connections" :min="1" :max="32" />
+        </div>
+      </div>
+    </div>
 
     <Transition name="reveal">
       <div v-if="result" class="preview">
@@ -962,5 +1196,155 @@ defineExpose({
 .reveal-leave-to {
   opacity: 0;
   transform: translateY(-4px);
+}
+
+/* 夸克分享文件浏览 */
+.quark-panel {
+  border-top: 1px solid var(--line);
+  padding: 12px 14px 12px;
+  background: var(--panel-2);
+  border-radius: 0 0 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.quark-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.quark-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.quark-title strong {
+  font-size: 13.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quark-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.quark-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+.quark-crumbs .crumb {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: var(--text-3);
+  cursor: pointer;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quark-crumbs .crumb:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.quark-crumbs .crumb.current {
+  color: var(--text);
+  font-weight: 600;
+}
+.quark-crumbs .crumb + .crumb::before {
+  content: "/";
+  margin-right: 4px;
+  color: var(--text-4);
+  font-weight: 400;
+}
+.quark-list {
+  max-height: 270px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.quark-list.loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.quark-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.quark-item:last-child {
+  border-bottom: 0;
+}
+.quark-item:hover {
+  background: var(--panel-hover);
+}
+.quark-item input[type="checkbox"] {
+  flex: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.quark-name {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  text-align: left;
+}
+.quark-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quark-name.folder {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--accent-ink);
+  font-weight: 550;
+}
+.quark-name.folder:hover span {
+  text-decoration: underline;
+}
+.quark-size {
+  flex: none;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.quark-empty {
+  margin: 0;
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.quark-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--text-3);
+}
+.quark-foot > .micro {
+  flex: 1;
+  min-width: 200px;
 }
 </style>

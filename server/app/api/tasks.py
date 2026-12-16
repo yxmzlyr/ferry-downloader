@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ..core.creator import build_record, probe_link
+from ..core import quark
 from ..core.errors import DownloadError
 from ..core.engine import Engine
 from ..core.probe import build_headers
@@ -36,6 +37,11 @@ def _client(request: Request):
     return _engine(request)._client  # noqa: SLF001 - 引擎持有共享连接池
 
 
+async def _quark_cookie(settings: dict[str, Any]) -> str | None:
+    cookie, _source, _error = await quark.effective_cookie(settings)
+    return cookie or None
+
+
 @router.post("/probe")
 async def probe(request: Request, payload: ProbeRequest) -> dict[str, Any]:
     engine = _engine(request)
@@ -56,7 +62,7 @@ async def probe(request: Request, payload: ProbeRequest) -> dict[str, Any]:
             cookie_file,
             youtube_guest,
             direct_client=engine._direct_client,  # noqa: SLF001
-            quark_cookie=str(settings.get("quark_cookie") or "") or None,
+            quark_cookie=await _quark_cookie(settings),
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -87,7 +93,7 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
             youtube_guest=bool(settings.get("youtube_guest", True)),
             quality=payload.quality,
             direct_client=engine._direct_client,  # noqa: SLF001
-            quark_cookie=str(settings.get("quark_cookie") or "") or None,
+            quark_cookie=await _quark_cookie(settings),
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

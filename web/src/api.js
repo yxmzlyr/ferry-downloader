@@ -60,4 +60,12 @@ export const api = {
   updateDownload: (version) => request("/api/update/download", { method: "POST", body: { version } }),
   updateApply: () => request("/api/update/apply", { method: "POST" }),
   quit: () => request("/api/system/quit", { method: "POST" }),
+
+  quarkStatus: () => request("/api/quark/status"),
+  quarkQrStart: () => request("/api/quark/login/qr", { method: "POST" }),
+  quarkQrPoll: (sessionId) => request(`/api/quark/login/qr/${encodeURIComponent(sessionId)}`),
+  quarkImport: (browser) => request("/api/quark/login/import", { method: "POST", body: { browser } }),
+  quarkLogout: () => request("/api/quark/logout", { method: "POST" }),
+  quarkList: (payload) => request("/api/quark/list", { method: "POST", body: payload }),
+  quarkDownload: (payload) => request("/api/quark/download", { method: "POST", body: payload }),
 };

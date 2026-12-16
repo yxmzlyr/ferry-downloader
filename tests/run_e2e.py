@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 os.environ["FERRY_TEST_ROOT"] = str(BASE)
 os.environ["FERRY_DATA_DIR"] = str(BASE / "app")
+os.environ["FERRY_TEST_ALLOW_LOCAL_URLS"] = "1"
 
 import http_fixture_server as fix  # noqa: E402
 
@@ -27,7 +28,7 @@ print("fixture on", fix.PORT, flush=True)
 
 _proxy_keys = ("http_proxy", "https_proxy", "all_proxy")
 ferry_env = {k: v for k, v in os.environ.items() if k.lower() not in _proxy_keys}
-ferry_env.update({"FERRY_DATA_DIR": str(BASE / "app"), "FERRY_TEST_ROOT": str(BASE), "NO_PROXY": "127.0.0.1,localhost"})
+ferry_env.update({"FERRY_DATA_DIR": str(BASE / "app"), "FERRY_TEST_ROOT": str(BASE), "FERRY_TEST_ALLOW_LOCAL_URLS": "1", "NO_PROXY": "127.0.0.1,localhost"})
 
 ferry = subprocess.Popen(
     [

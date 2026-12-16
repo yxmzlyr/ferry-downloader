@@ -65,6 +65,31 @@ class ProbeRequest(BaseModel):
         return values
 
 
+class QuarkListRequest(BaseModel):
+    url: str = Field(max_length=8192)
+    passcode: str = Field(default="", max_length=64)
+    pdir_fid: str = Field(default="0", max_length=128)
+
+
+class QuarkSelection(BaseModel):
+    fid: str = Field(max_length=128)
+    parent_fid: str = Field(default="0", max_length=128)
+    is_dir: bool = False
+
+
+class QuarkDownloadRequest(BaseModel):
+    url: str = Field(max_length=8192)
+    passcode: str = Field(default="", max_length=64)
+    items: list[QuarkSelection] = Field(min_length=1, max_length=10000)
+    directory: str | None = Field(default=None, max_length=4096)
+    connections: int | None = Field(default=None, ge=1, le=32)
+    start: bool = True
+
+
+class QuarkImportRequest(BaseModel):
+    browser: str = Field(default="", max_length=64)
+
+
 class TaskPatch(BaseModel):
     speed_limit: int | None = Field(default=None, ge=0)
     reset_speed_limit: bool = False

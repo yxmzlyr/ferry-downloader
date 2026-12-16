@@ -132,9 +132,11 @@ async def probe_link(
         resolve_headers["X-Quark-Cookie"] = quark_cookie
     resolved = await resolve_page(client, url, resolve_headers)
     resolved_name = ""
+    resolved_note = ""
     if resolved is not None and not resolved.ok and resolved.error:
         raise DownloadError(resolved.error)
     if resolved is not None and resolved.ok:
+        resolved_note = resolved.note or ""
         if resolved.kind == "browser":
             return {
                 "kind": "browser",
@@ -270,6 +272,8 @@ async def probe_link(
         "mirrors": [item.as_dict() for item in result.mirrors],
         "usable_mirrors": [item.url for item in result.usable_mirrors],
     }
+    if resolved_note:
+        out["note"] = resolved_note
     if len(_PROBE_CACHE) >= 64:
         _PROBE_CACHE.clear()
     _PROBE_CACHE[key] = (now, out)

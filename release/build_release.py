@@ -105,7 +105,7 @@ def build_app(skip_build: bool = False) -> None:
                 "--hidden-import", "uvicorn.logging", "--hidden-import", "uvicorn.loops.auto",
                 "--hidden-import", "uvicorn.protocols.http.auto", "--hidden-import", "uvicorn.protocols.http.h11_impl",
                 "--hidden-import", "uvicorn.protocols.websockets.auto", "--hidden-import", "uvicorn.lifespan.on",
-                "--hidden-import", "pythonnet", "--hidden-import", "app.main",
+                "--hidden-import", "pythonnet", "--hidden-import", "segno", "--hidden-import", "app.main",
                 str(ROOT / "desktop.py"),
             ],
             check=True, cwd=str(ROOT),

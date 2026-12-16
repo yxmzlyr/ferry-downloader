@@ -221,15 +221,15 @@ def main():
 
             open_settings()
             page.get_by_role("button", name="检查更新").click()
-            page.wait_for_selector(".sheet select", timeout=15000)
-            options = page.locator(".sheet select option").all_inner_texts()
+            page.wait_for_selector(".sheet select:not(.quark-sel)", timeout=15000)
+            options = page.locator(".sheet select:not(.quark-sel) option").all_inner_texts()
             versions = make_manifest_versions()
             assert len(versions) >= 2, versions
             newer = max(versions, key=version_key)
             older = min(versions, key=version_key)
             assert any(newer in item for item in options), (newer, options)
             assert any(older in item for item in options), (older, options)
-            page.locator(".sheet select").select_option(older)
+            page.locator(".sheet select:not(.quark-sel)").select_option(older)
             assert "回退" in page.locator(".sheet .row", has_text="目标版本").inner_text()
             shot("06-update.png")
             page.get_by_role("button", name=f"下载 {older}").click()

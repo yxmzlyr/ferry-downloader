@@ -61,10 +61,47 @@ export function shortPath(path, limit = 46) {
 }
 
 export function extractUrls(text) {
-  return String(text || "")
-    .split(/[\s,;]+/)
-    .map((item) => item.trim())
-    .filter((item) => /^(https?:\/\/|magnet:\?)/i.test(item));
+  const raw = String(text || "");
+  const matches = raw.match(/https?:\/\/[^\s<>"']+|magnet:\?[^\s<>"']+/gi) || [];
+  const seen = new Set();
+  const result = [];
+  for (const candidate of matches) {
+    const clean = candidate.replace(/[.,;:!?，。；：！？、）)\]】>]+$/g, "");
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result;
+}
+
+export function isQuarkShareUrl(value) {
+  try {
+    const parsed = new URL(String(value || "").trim());
+    return /(^|\.)quark\.cn$/i.test(parsed.hostname) && /\/s\/[0-9A-Za-z]+/.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function extractQuarkPasscode(text, url = "") {
+  try {
+    const parsed = new URL(String(url || extractUrls(text)[0] || ""));
+    const fromUrl = parsed.searchParams.get("pwd") || parsed.searchParams.get("passcode");
+    if (fromUrl) return fromUrl.trim();
+  } catch {
+    /* 使用文本里的提取码 */
+  }
+  const raw = String(text || "");
+  const patterns = [
+    /提取码\s*[:：]?\s*([A-Za-z0-9]{4})/,
+    /密码\s*[:：]?\s*([A-Za-z0-9]{4})/,
+    /(?:pwd|passcode)\s*[:：=]\s*([A-Za-z0-9]{4})/i,
+  ];
+  for (const pattern of patterns) {
+    const matched = raw.match(pattern);
+    if (matched) return matched[1];
+  }
+  return "";
 }
 
 export const KIND_META = {
