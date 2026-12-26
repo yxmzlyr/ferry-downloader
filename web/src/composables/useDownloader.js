@@ -40,7 +40,19 @@ export function useDownloader() {
       settings.value = data.settings;
       if (!themeSynced && data.settings.ui_theme) {
         themeSynced = true;
-        theme.value = applyTheme(normalizeTheme(data.settings.ui_theme));
+        let targetTheme = normalizeTheme(data.settings.ui_theme);
+        try {
+          if (!window.localStorage.getItem("ferry_v3_theme_migrated")) {
+            window.localStorage.setItem("ferry_v3_theme_migrated", "1");
+            if (targetTheme === "arc") {
+              targetTheme = "obsidian";
+              api.patchSettings({ ui_theme: "obsidian" }).catch(() => {});
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        theme.value = applyTheme(targetTheme);
       }
       if (data.settings.download_dir && data.settings.download_dir !== lastDownloadDir) {
         lastDownloadDir = data.settings.download_dir;

@@ -46,29 +46,30 @@ if os.environ.get("FERRY_STACK_DUMP") == "1":
         pass
 
 LOADING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{height:100%;margin:0;background:#efece4;color:#17181a;
+html,body{height:100%;margin:0;background:#04060b;color:#f1f5f9;
 font-family:'Segoe UI','Microsoft YaHei',sans-serif}
-.stage{height:100%;display:grid;place-items:center;padding:24px}
+.stage{height:100%;display:grid;place-items:center;padding:24px;
+background:radial-gradient(circle at 50% 42%,#0c1221 0%,#04060b 68%)}
 .box{text-align:center;width:100%;max-width:520px}
-.brand{font-size:22px;letter-spacing:.32em;color:#17181a}
-.sub{margin-top:12px;font-size:11px;letter-spacing:.2em;color:#6b6960}
-.tip{margin-top:8px;font-size:11px;color:#8c8a82;min-height:16px}
+.brand{font-size:22px;font-weight:600;letter-spacing:.34em;color:#f8fafc}
+.sub{margin-top:12px;font-size:11px;letter-spacing:.2em;color:#94a3b8}
+.tip{margin-top:8px;font-size:11px;color:#64748b;min-height:16px}
 .spin{width:18px;height:18px;margin:22px auto 0;border-radius:50%;
-border:2px solid rgba(23,24,26,.14);border-top-color:#2440d2;
+border:2px solid rgba(255,255,255,.12);border-top-color:#bae6fd;
 animation:go .8s linear infinite}
 @keyframes go{to{transform:rotate(360deg)}}
-.fail{display:none;text-align:left;background:#fffdf7;border:1px solid rgba(23,24,26,.13);
-border-radius:12px;padding:18px 20px;margin-top:22px}
-.fail b{display:block;font-size:14px;margin-bottom:8px;color:#17181a}
-.fail p{margin:0 0 8px;font-size:12.5px;line-height:1.85;color:#5a5852}
+.fail{display:none;text-align:left;background:#0c111d;border:1px solid rgba(255,255,255,.12);
+border-radius:14px;padding:18px 20px;margin-top:22px}
+.fail b{display:block;font-size:14px;margin-bottom:8px;color:#f8fafc}
+.fail p{margin:0 0 8px;font-size:12.5px;line-height:1.85;color:#cbd5e1}
 .fail pre{display:none;margin:10px 0 0;font-family:Consolas,monospace;font-size:11px;
-line-height:1.7;color:#7a2f2f;background:rgba(180,40,40,.06);border-radius:6px;
+line-height:1.7;color:#fca5a5;background:rgba(248,113,113,.08);border-radius:8px;
 padding:8px 10px;max-height:160px;overflow:auto;white-space:pre-wrap;text-align:left}
-.fail code{font-family:Consolas,monospace;font-size:11.5px;background:rgba(23,24,26,.06);
-padding:1px 5px;border-radius:4px;word-break:break-all}
+.fail code{font-family:Consolas,monospace;font-size:11.5px;background:rgba(255,255,255,.07);
+padding:1px 5px;border-radius:4px;word-break:break-all;color:#e2e8f0}
 .acts{margin-top:14px}
-.fail button{height:32px;padding:0 16px;border:1px solid #17181a;
-border-radius:8px;background:#17181a;color:#fffdf7;font-size:12.5px;cursor:pointer}
+.fail button{height:32px;padding:0 16px;border:1px solid #f8fafc;
+border-radius:8px;background:#f8fafc;color:#04060b;font-size:12.5px;font-weight:600;cursor:pointer}
 </style></head><body>
 <div class="stage pywebview-drag-region"><div class="box">
   <div class="brand">FERRY</div>
@@ -831,7 +832,7 @@ def main() -> None:
         width=1320,
         height=860,
         min_size=(980, 660),
-        background_color="#e6ecfa",
+        background_color="#04060b",
         text_select=True,
         frameless=True,
         easy_drag=False,

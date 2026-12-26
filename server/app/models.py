@@ -154,7 +154,7 @@ class SettingsOut(BaseModel):
     cookie_file: str = ""
     quark_cookie: str = ""
     youtube_guest: bool = True
-    ui_theme: str = "arc"
+    ui_theme: str = "obsidian"
     ui_layout: str = "bento"
 
 

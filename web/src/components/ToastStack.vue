@@ -23,9 +23,9 @@ const ICONS = { ok: "check", bad: "alert", info: "zap" };
 .stack {
   position: fixed;
   left: 50%;
-  bottom: 58px;
+  top: 56px;
   transform: translateX(-50%);
-  z-index: 80;
+  z-index: 95;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -36,15 +36,16 @@ const ICONS = { ok: "check", bad: "alert", info: "zap" };
   display: flex;
   align-items: center;
   gap: 9px;
-  max-width: 360px;
-  padding: 10px 14px 10px 11px;
-  border-radius: var(--r-md);
-  background: rgba(23, 24, 26, 0.95);
+  max-width: 380px;
+  padding: 9px 14px 9px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 11, 20, 0.92);
   color: #f2f5fa;
   font-size: var(--fs-sm);
   letter-spacing: 0.01em;
-  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.22);
-  backdrop-filter: blur(6px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.09) inset;
+  backdrop-filter: blur(18px);
 }
 .mark {
   width: 20px;

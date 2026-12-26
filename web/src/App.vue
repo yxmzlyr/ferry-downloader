@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AppIcon from "./components/AppIcon.vue";
 import TitleBar from "./components/TitleBar.vue";
+import ParticleOrbitStage from "./components/ParticleOrbitStage.vue";
+import TelemetryDock from "./components/TelemetryDock.vue";
 import UrlComposer from "./components/UrlComposer.vue";
 import TaskList from "./components/TaskList.vue";
 import TaskDetail from "./components/TaskDetail.vue";
@@ -10,6 +12,16 @@ import SubscriptionsPanel from "./components/SubscriptionsPanel.vue";
 import ToastStack from "./components/ToastStack.vue";
 import { useDownloader } from "./composables/useDownloader";
 import { formatBytes, formatSpeed } from "./utils/format";
+import {
+  SPHERE_MODES,
+  SPHERE_TONES,
+  loadSphereMode,
+  loadSphereTone,
+  loadStageMode,
+  saveSphereMode,
+  saveSphereTone,
+  saveStageMode,
+} from "./utils/themes";
 
 const {
   tasks, stats, settings, overview, connected, toasts,
@@ -18,12 +30,35 @@ const {
   createSubscription, checkSubscription, toggleSubscription, removeSubscription,
 } = useDownloader();
 
-const view = ref("tasks");
+const view = ref("tasks"); // 'tasks' | 'subs'
+const stageMode = ref(loadStageMode()); // 'orbit' | 'list'
+const sphereMode = ref(loadSphereMode()); // 'globe' | 'crystal' | 'ferro'
+const sphereTone = ref(loadSphereTone()); // 'platinum' | 'champagne' | 'glacier'
+
 const filter = ref("all");
-const selectedId = ref(null);
+const focusedId = ref(null); // Highlighted in 3D orbit & right TelemetryDock
+const drawerId = ref(null);  // Opens full TaskDetail .drawer slide-over
 const settingsOpen = ref(false);
 const settingsFocusUpdate = ref(false);
 const taskListRef = ref(null);
+const orbitRef = ref(null);
+const dockRef = ref(null);
+
+function setStageMode(next) {
+  view.value = "tasks";
+  stageMode.value = next;
+  saveStageMode(next);
+}
+
+function setSphereMode(next) {
+  sphereMode.value = next;
+  saveSphereMode(next);
+}
+
+function setSphereTone(next) {
+  sphereTone.value = next;
+  saveSphereTone(next);
+}
 
 function openSettings(focusUpdate = false) {
   settingsFocusUpdate.value = Boolean(focusUpdate);
@@ -49,7 +84,7 @@ const NAV_ITEMS = computed(() => [
 ]);
 
 const HEADINGS = {
-  all: { title: "全部任务", sub: "分段、多源、断点续传" },
+  all: { title: "全部任务", sub: "3D 粒子星核 · 32 切片并行" },
   active: { title: "下载中", sub: "多连接并行拉取" },
   done: { title: "已完成", sub: "合并校验后归档" },
   paused: { title: "已暂停", sub: "断点切片随时续传" },
@@ -57,7 +92,9 @@ const HEADINGS = {
 };
 
 const filtered = computed(() => tasks.value.filter(MATCHERS[filter.value] || MATCHERS.all));
-const selected = computed(() => tasks.value.find((task) => task.id === selectedId.value) || null);
+const drawerTask = computed(() => tasks.value.find((task) => task.id === drawerId.value) || null);
+const activeToneObj = computed(() => SPHERE_TONES.find((t) => t.id === sphereTone.value) || SPHERE_TONES[0]);
+
 const heading = computed(() =>
   view.value === "subs"
     ? { title: "RSS 订阅", sub: "定时追新，命中关键词自动建任务" }
@@ -69,40 +106,14 @@ const freeText = computed(() => {
   return free ? formatBytes(free, 0) : "—";
 });
 
-const diskUsedPct = computed(() => {
-  const total = overview.value?.disk?.total || 0;
-  const free = overview.value?.disk?.free || 0;
-  if (!total) return 0;
-  return Math.min(100, Math.max(4, Math.round(((total - free) / total) * 100)));
-});
-
-const totalLandedText = computed(() => {
-  const bytes = tasks.value.reduce((sum, t) => sum + (t.status === "done" ? t.total : t.downloaded), 0);
-  return formatBytes(bytes, 1);
-});
-
-const sparkPaths = computed(() => {
-  const samples = speedHistory.value.slice(-22);
-  const pts = samples.length >= 2 ? samples : [0, ...samples, 0];
-  const w = 132;
-  const h = 42;
-  const peak = Math.max(...pts, 1024);
-  const coords = pts.map((v, i) => {
-    const x = (i / Math.max(pts.length - 1, 1)) * w;
-    const y = h - 4 - (v / peak) * (h - 9);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const line = `M${coords.join(" L")}`;
-  const area = `${line} L${w},${h} L0,${h} Z`;
-  return { line, area };
-});
-
 async function onCreate(payloads) {
   const list = Array.isArray(payloads) ? payloads : [payloads];
   let ok = 0;
+  let lastTask = null;
   for (const payload of list) {
     try {
       const task = await createTask(payload);
+      lastTask = task;
       ok += 1;
       if (list.length === 1) notify(`已加入队列：${task.filename}`, "ok");
     } catch (error) {
@@ -110,17 +121,27 @@ async function onCreate(payloads) {
     }
   }
   if (list.length > 1 && ok) notify(`已创建 ${ok} 个任务`, "ok");
+  if (ok) {
+    orbitRef.value?.triggerPulse?.(1.3);
+    if (lastTask?.id) focusedId.value = lastTask.id;
+  }
 }
 
-function onSelect(id) {
-  selectedId.value = selectedId.value === id ? null : id;
+function onFocusOrbit(id) {
+  focusedId.value = id;
+}
+
+function onInspectTask(id) {
+  focusedId.value = id;
+  drawerId.value = drawerId.value === id ? null : id;
 }
 
 async function onRemove(payload) {
   const id = typeof payload === "string" ? payload : payload?.id;
   const deleteFile = typeof payload === "string" ? false : Boolean(payload?.deleteFile);
   if (!id) return;
-  if (selectedId.value === id) selectedId.value = null;
+  if (drawerId.value === id) drawerId.value = null;
+  if (focusedId.value === id) focusedId.value = null;
   await controls.remove(id, deleteFile);
 }
 
@@ -151,7 +172,8 @@ async function runCtx(action) {
     if (active) await controls.pause(task.id);
     else if (task.status !== "done") await controls.resume(task.id);
   } else if (action === "inspect") {
-    selectedId.value = task.id;
+    focusedId.value = task.id;
+    drawerId.value = task.id;
   } else if (action === "reprobe") {
     await controls.reprobe(task.id);
   } else if (action === "copy") {
@@ -168,13 +190,33 @@ async function runCtx(action) {
   }
 }
 
+// Floating Magnification Dock physics
+function onDockMove(e) {
+  const el = dockRef.value;
+  if (!el) return;
+  const items = el.querySelectorAll(".mag-item");
+  items.forEach((item) => {
+    const r = item.getBoundingClientRect();
+    const dist = Math.abs(e.clientX - (r.left + r.width / 2));
+    const scale = 1 + Math.max(0, 1 - dist / 86) * 0.36;
+    item.style.transform = `translateY(${-(scale - 1) * 12}px) scale(${scale.toFixed(3)})`;
+  });
+}
+function onDockLeave() {
+  const el = dockRef.value;
+  if (!el) return;
+  el.querySelectorAll(".mag-item").forEach((item) => {
+    item.style.transform = "";
+  });
+}
+
 function onKey(event) {
   const tag = document.activeElement?.tagName;
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(tag);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
-    view.value = "tasks";
-    taskListRef.value?.focusSearch?.();
+    setStageMode("list");
+    window.setTimeout(() => taskListRef.value?.focusSearch?.(), 40);
     return;
   }
   if ((event.ctrlKey || event.metaKey) && event.key === ",") {
@@ -184,17 +226,18 @@ function onKey(event) {
   }
   if (event.key === "Escape") {
     closeContext();
-    if (!settingsOpen.value) selectedId.value = null;
+    if (!settingsOpen.value) drawerId.value = null;
     return;
   }
   if (typing || settingsOpen.value) return;
   if (event.key === "/") {
     event.preventDefault();
-    view.value = "tasks";
-    taskListRef.value?.focusSearch?.();
-  } else if (event.key === " " && selected.value) {
+    setStageMode("list");
+    window.setTimeout(() => taskListRef.value?.focusSearch?.(), 40);
+  } else if (event.key === " " && (drawerTask.value || focusedId.value)) {
+    const t = drawerTask.value || tasks.value.find((item) => item.id === focusedId.value);
+    if (!t) return;
     event.preventDefault();
-    const t = selected.value;
     if (["downloading", "merging", "probing", "queued"].includes(t.status)) controls.pause(t.id);
     else if (t.status !== "done") controls.resume(t.id);
   }
@@ -216,16 +259,24 @@ onBeforeUnmount(() => {
       :theme="theme"
       :connected="connected"
       :speed="stats.speed || 0"
+      :active-count="(stats.active || 0) + (stats.queued || 0)"
+      :total-count="stats.total || 0"
       :global-limit="settings.global_speed_limit || 0"
+      :max-concurrent="settings.max_concurrent_tasks || 3"
       :update-info="updateInfo"
+      :sphere-mode="sphereMode"
+      :sphere-tone="sphereTone"
       @update:theme="setTheme"
       @update:global-limit="setGlobalSpeedLimit"
+      @update:sphere-mode="setSphereMode"
+      @update:sphere-tone="setSphereTone"
       @open-update="openSettings(true)"
+      @pulse="orbitRef?.triggerPulse?.(1.35)"
     />
 
-    <!-- Arc Studio Bento 悬浮圆角主画布 -->
+    <!-- Ferry v3.0 粒子星核悬浮主画布 -->
     <div class="workspace-card">
-      <!-- 顶部胶囊导航条 -->
+      <!-- 顶部胶囊导航与粒子质感快切条 -->
       <header class="arc-topbar">
         <nav class="nav-pills" aria-label="任务视图导航">
           <button
@@ -247,6 +298,21 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="top-right">
+          <!-- 3 种粒子球质感快切胶囊 -->
+          <div class="sphere-seg" role="group" aria-label="粒子球质感">
+            <button
+              v-for="m in SPHERE_MODES"
+              :key="m.id"
+              type="button"
+              class="seg-btn"
+              :class="{ active: sphereMode === m.id }"
+              :title="m.desc"
+              @click="setSphereMode(m.id)"
+            >
+              {{ m.short }}
+            </button>
+          </div>
+
           <button
             class="nav-item top-action"
             :class="{ active: view === 'subs' }"
@@ -265,100 +331,174 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <!-- 主内容区 + 右侧滑出检查器 -->
+      <!-- 主空间舞台：左侧 3D 粒子星核舞台 + 右侧高定遥测与实时队列舱 -->
       <div class="stage">
-        <main class="main">
-          <!-- 4 格实时 Bento 遥测条 -->
-          <section v-if="view === 'tasks'" class="bento-strip" aria-label="实时状态概览">
-            <div class="kpi-card wide">
-              <div class="kpi-info">
-                <span class="kpi-k">实时总吞吐</span>
-                <strong class="kpi-v mono">{{ stats.speed > 0 ? formatSpeed(stats.speed) : "0 KB/s" }}</strong>
-                <span class="kpi-sub">{{ stats.active ? `${stats.active} 个活跃任务并行拉取` : "当前空闲 · 等待任务" }}</span>
+        <main class="orbit-main">
+          <!-- Full-Bleed 60fps 3D Optical Particle Sphere Stage -->
+          <ParticleOrbitStage
+            ref="orbitRef"
+            :tasks="filtered"
+            :selected-id="focusedId || drawerId"
+            :sphere-mode="sphereMode"
+            :sphere-tone="sphereTone"
+            :theme="theme"
+            :dimmed="view === 'subs' || stageMode === 'list'"
+            @select="onFocusOrbit"
+          />
+
+          <!-- 极速列表全屏玻璃浮层（点击 Dock 列表图标或 Ctrl+K 呼出） -->
+          <Transition name="fade-up">
+            <div v-if="view === 'tasks' && stageMode === 'list'" class="glass-overlay">
+              <div class="overlay-head">
+                <span class="overlay-title">极速列表视图</span>
+                <button type="button" class="back-orbit-btn" @click="setStageMode('orbit')">
+                  返回 3D 粒子星图
+                </button>
               </div>
-              <svg class="spark" viewBox="0 0 132 42" aria-hidden="true">
-                <defs>
-                  <linearGradient id="ferrySparkGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.35" />
-                    <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
-                  </linearGradient>
-                </defs>
-                <path :d="sparkPaths.area" fill="url(#ferrySparkGrad)" />
-                <path :d="sparkPaths.line" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </div>
-
-            <div class="kpi-card">
-              <span class="kpi-k">活跃队列</span>
-              <strong class="kpi-v mono">{{ stats.active || 0 }} / {{ stats.total || 0 }}</strong>
-              <span class="kpi-sub">并发上限 {{ settings.max_concurrent_tasks || 3 }} · 排队 {{ stats.queued || 0 }}</span>
-            </div>
-
-            <div class="kpi-card">
-              <span class="kpi-k">已完成归档</span>
-              <strong class="kpi-v mono">{{ stats.done || 0 }} 项</strong>
-              <span class="kpi-sub">累计已落地 {{ totalLandedText }}</span>
-            </div>
-
-            <div
-              class="kpi-card clickable"
-              :title="overview?.download_dir ? `点击打开：${overview.download_dir}` : '存储目录'"
-              @click="overview?.download_dir && controls.reveal(overview.download_dir)"
-            >
-              <div class="kpi-disk-head">
-                <span class="kpi-k">存储余量</span>
-                <span class="mono kpi-pct">{{ diskUsedPct }}% 已用</span>
+              <div class="overlay-body">
+                <TaskList
+                  ref="taskListRef"
+                  :tasks="filtered"
+                  :filter="filter"
+                  :selected-id="drawerId || focusedId"
+                  @select="onInspectTask"
+                  @pause="controls.pause"
+                  @resume="controls.resume"
+                  @remove="onRemove"
+                  @reveal="controls.reveal"
+                  @open="controls.openFile"
+                  @pause-all="controls.pauseAll"
+                  @resume-all="controls.resumeAll"
+                  @retry-failed="controls.retryFailed"
+                  @clear-done="controls.clearDone(false)"
+                  @context="onContext"
+                />
               </div>
-              <strong class="kpi-v mono">{{ freeText }}</strong>
-              <div class="disk-track"><span class="disk-fill" :style="{ width: `${diskUsedPct}%` }" /></div>
             </div>
-          </section>
+          </Transition>
 
-          <div class="content">
-            <template v-if="view === 'tasks'">
-              <UrlComposer :settings="settings" @created="onCreate" @notify="notify" />
-              <TaskList
-                ref="taskListRef"
-                :tasks="filtered"
-                :filter="filter"
-                :selected-id="selectedId"
-                @select="onSelect"
-                @pause="controls.pause"
-                @resume="controls.resume"
-                @remove="onRemove"
-                @reveal="controls.reveal"
-                @open="controls.openFile"
-                @pause-all="controls.pauseAll"
-                @resume-all="controls.resumeAll"
-                @retry-failed="controls.retryFailed"
-                @clear-done="controls.clearDone(false)"
-                @context="onContext"
+          <!-- RSS 订阅玻璃浮层 -->
+          <Transition name="fade-up">
+            <div v-if="view === 'subs'" class="glass-overlay subs-overlay">
+              <SubscriptionsPanel
+                :subscriptions="subscriptions"
+                :settings="settings"
+                :busy="subBusy"
+                @create="createSubscription"
+                @check="checkSubscription"
+                @toggle="toggleSubscription"
+                @remove="removeSubscription"
               />
-            </template>
+            </div>
+          </Transition>
 
-            <SubscriptionsPanel
-              v-else
-              :subscriptions="subscriptions"
-              :settings="settings"
-              :busy="subBusy"
-              @create="createSubscription"
-              @check="checkSubscription"
-              @toggle="toggleSubscription"
-              @remove="removeSubscription"
-            />
+          <!-- 底部零遮挡指令栈：实时遥测胶囊 + UrlComposer + 磁吸悬浮 Dock -->
+          <div class="bottom-command-stack">
+            <!-- 极简遥测胶囊（完全位于星轨下方，0 遮挡） -->
+            <div v-if="view === 'tasks' && stageMode === 'orbit'" class="telemetry-strip mono">
+              <span class="ts-item">
+                <em>吞吐</em>
+                <strong>{{ stats.speed > 0 ? formatSpeed(stats.speed) : "0 KB/s" }}</strong>
+              </span>
+              <i class="ts-sep" />
+              <span class="ts-item">
+                <em>队列</em>
+                <strong>{{ stats.active || 0 }} / {{ stats.total || 0 }}</strong>
+              </span>
+              <i class="ts-sep" />
+              <button
+                type="button"
+                class="ts-item clickable"
+                :title="overview?.download_dir ? `打开存储目录：${overview.download_dir}` : '存储余量'"
+                @click="overview?.download_dir && controls.reveal(overview.download_dir)"
+              >
+                <em>余量</em>
+                <strong>{{ freeText }}</strong>
+              </button>
+              <i class="ts-sep hide-sm" />
+              <span class="ts-hint hide-sm">拖拽旋转 3D 粒子球 · 点击星核查看遥测</span>
+            </div>
+
+            <!-- 真实全功能链接解析与目录选择框 -->
+            <div v-if="view === 'tasks'" class="composer-shell">
+              <UrlComposer :settings="settings" @created="onCreate" @notify="notify" />
+            </div>
+
+            <!-- Aceternity / React Bits 磁吸悬浮 Dock -->
+            <nav
+              ref="dockRef"
+              class="mag-dock"
+              aria-label="主视图快速切换"
+              @mousemove="onDockMove"
+              @mouseleave="onDockLeave"
+            >
+              <button
+                type="button"
+                class="mag-item"
+                :class="{ active: view === 'tasks' && stageMode === 'orbit' }"
+                title="3D 粒子星图"
+                @click="setStageMode('orbit')"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                  <circle cx="12" cy="12" r="2.8" />
+                  <circle cx="12" cy="12" r="9" stroke-dasharray="2.5 3" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="mag-item"
+                :class="{ active: view === 'tasks' && stageMode === 'list' }"
+                title="极速列表视图 (Ctrl+K)"
+                @click="setStageMode('list')"
+              >
+                <AppIcon name="layers" :size="16" />
+              </button>
+              <button
+                type="button"
+                class="mag-item"
+                :class="{ active: view === 'subs' }"
+                title="RSS 订阅追新"
+                @click="view = 'subs'"
+              >
+                <AppIcon name="rss" :size="16" />
+              </button>
+              <span class="dock-sep" />
+              <button
+                type="button"
+                class="mag-item"
+                title="偏好设置 (Ctrl+,)"
+                @click="openSettings(false)"
+              >
+                <AppIcon name="settings" :size="16" />
+              </button>
+            </nav>
           </div>
-
-          <footer class="page-foot micro">
-            <span>FERRY · ARC BENTO · LOCAL 127.0.0.1</span>
-            <span>快捷键：Ctrl+K 搜索 · Ctrl+, 设置 · Space 暂停/继续 · 右键任务呼出菜单</span>
-          </footer>
         </main>
 
+        <!-- 右侧高定遥测仪表舱 + 实时任务队列（Orbit 模式下常驻显示） -->
+        <TelemetryDock
+          v-if="view === 'tasks' && stageMode === 'orbit'"
+          :tasks="filtered"
+          :all-tasks="tasks"
+          :selected-id="drawerId || focusedId"
+          :speed-history="speedHistory"
+          :accent-color="activeToneObj.accentHex"
+          @select="onFocusOrbit"
+          @inspect="onInspectTask"
+          @pause="controls.pause"
+          @resume="controls.resume"
+          @remove="onRemove"
+          @reveal="controls.reveal"
+          @open="controls.openFile"
+          @context="onContext"
+        />
+
+        <!-- 完整分段详情侧滑抽屉（点击任意任务行或“分段详情”呼出） -->
         <Transition name="slide">
-          <div v-if="selected" class="aside" @mousedown.self="selectedId = null">
+          <div v-if="drawerTask" class="aside" @mousedown.self="drawerId = null">
             <TaskDetail
-              :task="selected"
-              @close="selectedId = null"
+              :task="drawerTask"
+              @close="drawerId = null"
               @pause="controls.pause"
               @resume="controls.resume"
               @remove="onRemove"
@@ -429,112 +569,158 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100vh;
   padding: 0 10px 10px;
+  gap: 6px;
   overflow: hidden;
+  background: var(--frame-bg);
 }
 
 .workspace-card {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  background: var(--canvas-bg);
-  backdrop-filter: blur(24px);
+  border-radius: 22px;
   border: 1px solid var(--canvas-border);
+  background: var(--canvas-bg);
   box-shadow: var(--canvas-shadow);
   overflow: hidden;
 }
 
+/* 顶部胶囊导航条 */
 .arc-topbar {
-  flex: none;
+  position: relative;
+  z-index: 25;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--line);
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
   background: var(--glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  flex: none;
 }
 
 .nav-pills {
-  display: inline-flex;
+  display: flex;
+  align-items: center;
+  gap: 3px;
   padding: 3px;
-  border-radius: 11px;
-  background: var(--panel-2);
+  border-radius: 999px;
   border: 1px solid var(--line);
-  gap: 2px;
+  background: var(--panel-2);
 }
+
 .nav-item {
-  height: 30px;
+  height: 28px;
   padding: 0 11px;
-  border-radius: 8px;
-  border: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: all 0.15s ease;
   white-space: nowrap;
+}
+.nav-item b {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-3);
 }
 .nav-item:hover {
   color: var(--text);
 }
 .nav-item.active {
   background: var(--panel);
-  color: var(--accent-ink);
+  border-color: var(--line-strong);
+  color: var(--text);
   font-weight: 600;
-  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset;
 }
-.nav-item b {
-  font-size: 11px;
-  font-weight: 500;
-  opacity: 0.72;
+.nav-item.active b {
+  color: var(--accent-ink);
 }
 
 .masthead {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
-  margin-left: 4px;
+  flex: 1;
 }
 .masthead h1 {
   margin: 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text);
   white-space: nowrap;
 }
 .mh-sub {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-3);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .top-right {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
   flex: none;
 }
-.top-action {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 9px;
+
+.sphere-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
   border: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--panel-2);
+}
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.seg-btn:hover {
+  color: var(--text);
+}
+.seg-btn.active {
+  background: var(--panel-hover);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1) inset;
+}
+
+.top-action {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: all 0.15s ease;
 }
 .top-action:hover {
   border-color: var(--line-strong);
@@ -542,162 +728,251 @@ onBeforeUnmount(() => {
   background: var(--panel-hover);
 }
 .top-action.active {
-  border-color: var(--accent);
   background: var(--accent-soft);
+  border-color: var(--accent);
   color: var(--accent-ink);
 }
 
+/* 主空间舞台 */
 .stage {
+  position: relative;
   flex: 1;
   min-height: 0;
-  position: relative;
   display: flex;
+  gap: 12px;
+  padding: 12px;
   overflow: hidden;
 }
 
-.main {
+.orbit-main {
+  position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 14px 20px 10px;
-  gap: 12px;
+  justify-content: flex-end;
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+/* 玻璃浮层（极速列表 / RSS 订阅） */
+.glass-overlay {
+  position: absolute;
+  inset: 0 0 176px 0;
+  z-index: 20;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+.subs-overlay {
+  inset: 0 0 64px 0;
+  padding: 16px;
   overflow-y: auto;
 }
-
-.bento-strip {
-  display: grid;
-  grid-template-columns: 1.55fr 1fr 1fr 1fr;
-  gap: 12px;
-  flex: none;
-}
-.kpi-card {
-  padding: 12px 15px;
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  box-shadow: var(--shadow);
+.overlay-head {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  min-width: 0;
-}
-.kpi-card.wide {
-  flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
+  flex: none;
 }
-.kpi-card.clickable {
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-.kpi-card.clickable:hover {
-  border-color: var(--line-strong);
-  background: var(--panel-hover);
-}
-.kpi-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.kpi-k {
-  font-size: 11px;
-  color: var(--text-3);
-}
-.kpi-v {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+.overlay-title {
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text);
-  line-height: 1.2;
 }
-.kpi-sub {
-  font-size: 11px;
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.back-orbit-btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
-.spark {
-  width: 124px;
-  height: 40px;
-  flex: none;
-  overflow: visible;
+.back-orbit-btn:hover {
+  background: var(--btn-bg);
+  color: var(--btn-fg);
 }
-.kpi-disk-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.kpi-pct {
-  font-size: 10.5px;
-  color: var(--text-3);
-}
-.disk-track {
-  margin-top: 4px;
-  height: 5px;
-  border-radius: 99px;
-  background: var(--line);
-  overflow: hidden;
-}
-.disk-fill {
-  display: block;
-  height: 100%;
-  border-radius: 99px;
-  background: var(--accent);
-}
-
-.content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.overlay-body {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
 }
 
-.page-foot {
-  flex: none;
+/* 底部零遮挡指令栈 */
+.bottom-command-stack {
+  position: relative;
+  z-index: 24;
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   align-items: center;
-  padding-top: 8px;
-  border-top: 1px solid var(--rule);
-  font-size: 10px;
-  color: var(--text-4);
+  gap: 8px;
+  padding: 0 10px 4px;
+  pointer-events: none;
+}
+.bottom-command-stack > * {
+  pointer-events: auto;
 }
 
+.telemetry-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.ts-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+.ts-item.clickable {
+  cursor: pointer;
+}
+.ts-item.clickable:hover strong {
+  color: var(--accent-ink);
+}
+.ts-item em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-3);
+}
+.ts-item strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.ts-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--line-strong);
+}
+.ts-hint {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.composer-shell {
+  width: 100%;
+  max-width: 720px;
+}
+
+/* 磁吸悬浮 Dock */
+.mag-dock {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 16px 38px -14px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.09) inset;
+}
+.mag-item {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--panel-2);
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transform-origin: bottom center;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, color 0.18s ease;
+}
+.mag-item:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+  border-color: var(--line-strong);
+}
+.mag-item.active {
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.5);
+}
+.dock-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  align-self: center;
+  margin: 0 2px;
+}
+
+/* 侧滑详情抽屉 */
 .aside {
   position: absolute;
   inset: 0;
-  z-index: 40;
+  z-index: 50;
   display: flex;
   justify-content: flex-end;
   background: var(--scrim);
   backdrop-filter: blur(4px);
 }
-
 .slide-enter-active,
 .slide-leave-active {
-  transition: opacity 0.14s ease;
+  transition: opacity 0.2s ease;
+}
+.slide-enter-active :deep(.drawer),
+.slide-leave-active :deep(.drawer) {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .slide-enter-from,
 .slide-leave-to {
   opacity: 0;
 }
+.slide-enter-from :deep(.drawer),
+.slide-leave-to :deep(.drawer) {
+  transform: translateX(36px);
+}
+
+.fade-up-enter-active,
+.fade-up-leave-active {
+  transition: opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fade-up-enter-from,
+.fade-up-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
+}
 
 /* 右键快捷菜单 */
 .ctx-menu {
   position: fixed;
-  width: 192px;
+  z-index: 120;
+  width: 196px;
   padding: 6px;
-  border-radius: 12px;
+  border-radius: 13px;
   border: 1px solid var(--line-strong);
   background: var(--panel);
+  backdrop-filter: blur(22px);
   box-shadow: var(--shadow-lg);
-  z-index: 95;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -705,51 +980,42 @@ onBeforeUnmount(() => {
 .ctx-item {
   height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
   font-size: 12.5px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  text-align: left;
+  gap: 9px;
   cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease;
 }
 .ctx-item:hover {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--panel-2);
+}
+.ctx-item.danger {
+  color: var(--bad);
 }
 .ctx-item.danger:hover {
   background: var(--bad-soft);
-  color: var(--bad);
 }
 .ctx-sep {
   height: 1px;
-  background: var(--line);
   margin: 4px 6px;
+  background: var(--rule);
 }
 
-@media (max-width: 1120px) {
-  .masthead .mh-sub {
+@media (max-width: 1180px) {
+  .mh-sub,
+  .hide-sm {
     display: none;
-  }
-  .bento-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 780px) {
-  .arc-topbar {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .masthead {
+@media (max-width: 980px) {
+  .sphere-seg {
     display: none;
-  }
-  .page-foot {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
   }
 }
 </style>

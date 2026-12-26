@@ -1,5 +1,14 @@
 export const THEMES = [
   {
+    id: "obsidian",
+    name: "粒子星核",
+    en: "Particle Obsidian",
+    tag: "PARTICLE CORE · v3.0",
+    mode: "dark",
+    desc: "曜石深空与高定铂金微光，3D 粒子星核专属",
+    swatch: "linear-gradient(135deg, #04060b 0%, #142038 56%, #bae6fd 100%)",
+  },
+  {
     id: "arc",
     name: "极光画框",
     en: "Arc Aurora",
@@ -46,9 +55,54 @@ export const THEMES = [
   },
 ];
 
+export const SPHERE_MODES = [
+  { id: "globe", label: "01 点阵星核", short: "点阵星核", pts: "1,650 pts", desc: "3D 点阵经纬 + 陀螺环遮挡 + 大圆弧线" },
+  { id: "crystal", label: "02 晶化光尘", short: "晶化光尘", pts: "2,100 pts", desc: "烟熏晶壳 + 涡旋光尘 + 微电丝" },
+  { id: "ferro", label: "03 磁流粒子", short: "磁流粒子", pts: "1,850 pts", desc: "液态谐波粒子云 + 光标引力隆起" },
+];
+
+export const SPHERE_TONES = [
+  {
+    id: "platinum",
+    name: "铂金冰银",
+    swatch: "linear-gradient(135deg, #ffffff 0%, #bae6fd 55%, #94a3b8 100%)",
+    hi: [248, 250, 255],
+    mid: [186, 218, 255],
+    low: [100, 128, 168],
+    rimRgb: "226, 240, 255",
+    ambient: "rgba(186, 224, 255, 0.12)",
+    accentHex: "#bae6fd",
+  },
+  {
+    id: "champagne",
+    name: "香槟暖金",
+    swatch: "linear-gradient(135deg, #fef3c7 0%, #fde68a 55%, #a8a29e 100%)",
+    hi: [255, 250, 240],
+    mid: [246, 214, 152],
+    low: [154, 126, 86],
+    rimRgb: "254, 240, 206",
+    ambient: "rgba(246, 208, 138, 0.11)",
+    accentHex: "#fde68a",
+  },
+  {
+    id: "glacier",
+    name: "冰川星蓝",
+    swatch: "linear-gradient(135deg, #cffafe 0%, #7dd3fc 55%, #818cf8 100%)",
+    hi: [236, 250, 255],
+    mid: [118, 188, 255],
+    low: [68, 112, 188],
+    rimRgb: "147, 210, 255",
+    ambient: "rgba(96, 175, 255, 0.13)",
+    accentHex: "#7dd3fc",
+  },
+];
+
 export const THEME_IDS = new Set(THEMES.map((item) => item.id));
-export const DEFAULT_THEME = "arc";
-const STORAGE_KEY = "ferry_ui_theme";
+export const DEFAULT_THEME = "obsidian";
+const STORAGE_KEY = "ferry_ui_theme_v3";
+const SPHERE_MODE_KEY = "ferry_sphere_mode";
+const SPHERE_TONE_KEY = "ferry_sphere_tone";
+const STAGE_MODE_KEY = "ferry_stage_mode";
 
 export function normalizeTheme(id) {
   return THEME_IDS.has(id) ? id : DEFAULT_THEME;
@@ -75,4 +129,49 @@ export function applyTheme(id) {
     /* 忽略受限存储环境 */
   }
   return next;
+}
+
+export function loadSphereMode() {
+  try {
+    const v = window.localStorage.getItem(SPHERE_MODE_KEY);
+    return SPHERE_MODES.some((m) => m.id === v) ? v : "globe";
+  } catch {
+    return "globe";
+  }
+}
+
+export function saveSphereMode(id) {
+  try {
+    window.localStorage.setItem(SPHERE_MODE_KEY, id);
+  } catch { /* ignore */ }
+}
+
+export function loadSphereTone() {
+  try {
+    const v = window.localStorage.getItem(SPHERE_TONE_KEY);
+    return SPHERE_TONES.some((t) => t.id === v) ? v : "platinum";
+  } catch {
+    return "platinum";
+  }
+}
+
+export function saveSphereTone(id) {
+  try {
+    window.localStorage.setItem(SPHERE_TONE_KEY, id);
+  } catch { /* ignore */ }
+}
+
+export function loadStageMode() {
+  try {
+    const v = window.localStorage.getItem(STAGE_MODE_KEY);
+    return v === "list" ? "list" : "orbit";
+  } catch {
+    return "orbit";
+  }
+}
+
+export function saveStageMode(mode) {
+  try {
+    window.localStorage.setItem(STAGE_MODE_KEY, mode);
+  } catch { /* ignore */ }
 }

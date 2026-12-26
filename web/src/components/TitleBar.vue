@@ -1,17 +1,30 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AppIcon from "./AppIcon.vue";
-import { THEMES, getThemeMeta } from "../utils/themes";
+import { SPHERE_MODES, SPHERE_TONES, THEMES, getThemeMeta } from "../utils/themes";
 import { formatSpeed } from "../utils/format";
 
 const props = defineProps({
-  theme: { type: String, default: "arc" },
+  theme: { type: String, default: "obsidian" },
   connected: { type: Boolean, default: false },
   speed: { type: Number, default: 0 },
+  activeCount: { type: Number, default: 0 },
+  totalCount: { type: Number, default: 0 },
   globalLimit: { type: Number, default: 0 },
   updateInfo: { type: Object, default: null },
+  sphereMode: { type: String, default: "globe" },
+  sphereTone: { type: String, default: "platinum" },
+  maxConcurrent: { type: Number, default: 3 },
 });
-const emit = defineEmits(["update:theme", "update:global-limit", "open-update"]);
+
+const emit = defineEmits([
+  "update:theme",
+  "update:global-limit",
+  "update:sphere-mode",
+  "update:sphere-tone",
+  "open-update",
+  "pulse",
+]);
 
 const updateBadge = computed(() => {
   const u = props.updateInfo;
@@ -24,9 +37,20 @@ const updateBadge = computed(() => {
 
 const native = ref(false);
 const maximized = ref(false);
-const openMenu = ref(""); // '' | 'theme' | 'speed'
+const openMenu = ref(""); // '' | 'theme' | 'speed' | 'island'
 
 const activeTheme = computed(() => getThemeMeta(props.theme));
+const activeSphere = computed(() => SPHERE_MODES.find((m) => m.id === props.sphereMode) || SPHERE_MODES[0]);
+
+const islandHeadline = computed(() => {
+  if (props.activeCount > 0) {
+    return `${props.activeCount} 颗数据星核稳定流入 · ${formatSpeed(props.speed || 0)}`;
+  }
+  if (props.totalCount > 0) {
+    return `粒子星核待命 · 已归档 ${props.totalCount} 项`;
+  }
+  return "粒子星核待命 · 空闲";
+});
 
 const SPEED_PRESETS = [
   { value: 0, label: "不限速" },
@@ -57,7 +81,9 @@ function pickSpeed(val) {
 }
 
 function onDocClick(ev) {
-  if (!ev.target.closest(".tb-menu-wrap")) openMenu.value = "";
+  if (!ev.target.closest(".tb-menu-wrap") && !ev.target.closest(".island-wrap")) {
+    openMenu.value = "";
+  }
 }
 
 function onKey(ev) {
@@ -79,7 +105,7 @@ onBeforeUnmount(() => {
 });
 
 function onDragStart(ev) {
-  if (ev.target.closest("button, .tb-popover")) return;
+  if (ev.target.closest("button, .tb-popover, .island-wrap")) return;
   window.pywebview?.api?.drag_window?.();
 }
 
@@ -100,9 +126,87 @@ async function invoke(action) {
 <template>
   <header class="titlebar" @mousedown.left="onDragStart" @dblclick="invoke('max')">
     <div class="brand">
-      <span class="mark"><AppIcon name="download" :size="12" /></span>
+      <span class="mark">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="7.5" stroke-dasharray="2 2.8" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+        </svg>
+      </span>
       <span class="name">FERRY</span>
       <span class="hint mono">{{ activeTheme.tag }}</span>
+    </div>
+
+    <div class="spacer" />
+
+    <!-- Cult UI DynamicIsland 中央控制岛 -->
+    <div class="island-wrap" @dblclick.stop>
+      <button
+        type="button"
+        class="island-pill"
+        :class="{ open: openMenu === 'island', active: activeCount > 0 }"
+        title="点击展开粒子星核控制岛"
+        @click="toggleMenu('island')"
+      >
+        <span class="eq" :class="{ running: activeCount > 0 }" aria-hidden="true">
+          <i /><i /><i />
+        </span>
+        <span class="island-text">{{ islandHeadline }}</span>
+        <span class="island-tag mono">{{ activeSphere.short }}</span>
+      </button>
+
+      <div v-if="openMenu === 'island'" class="island-pop">
+        <div class="island-stats mono">
+          <div class="is-cell">
+            <span>粒子矩阵</span>
+            <b>{{ activeSphere.pts }}</b>
+          </div>
+          <div class="is-cell">
+            <span>并发上限</span>
+            <b>{{ maxConcurrent }} 轨道</b>
+          </div>
+          <div class="is-cell">
+            <span>实时速率</span>
+            <b>{{ speed > 0 ? formatSpeed(speed) : "待命" }}</b>
+          </div>
+        </div>
+
+        <div class="island-row">
+          <span class="ir-label">粒子质感</span>
+          <div class="ir-pills">
+            <button
+              v-for="m in SPHERE_MODES"
+              :key="m.id"
+              type="button"
+              class="ir-chip"
+              :class="{ on: sphereMode === m.id }"
+              @click="emit('update:sphere-mode', m.id)"
+            >
+              {{ m.short }}
+            </button>
+          </div>
+        </div>
+
+        <div class="island-row">
+          <span class="ir-label">星核色温</span>
+          <div class="ir-tones">
+            <button
+              v-for="t in SPHERE_TONES"
+              :key="t.id"
+              type="button"
+              class="tone-chip"
+              :class="{ on: sphereTone === t.id }"
+              @click="emit('update:sphere-tone', t.id)"
+            >
+              <i :style="{ background: t.swatch }" />
+              <span>{{ t.name }}</span>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" class="pulse-btn" @click="emit('pulse'); openMenu = ''">
+          ✦ 释放粒子星核引力脉冲
+        </button>
+      </div>
     </div>
 
     <div class="spacer" />
@@ -137,7 +241,7 @@ async function invoke(action) {
       <div v-if="openMenu === 'theme'" class="tb-popover theme-pop">
         <div class="pop-head">
           <span>外观皮肤</span>
-          <span class="mono sub">5 套预设</span>
+          <span class="mono sub">{{ THEMES.length }} 套预设</span>
         </div>
         <div class="theme-list">
           <button
@@ -215,13 +319,13 @@ async function invoke(action) {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
-  padding: 0 6px;
+  height: 44px;
+  padding: 0 8px;
   background: transparent;
   user-select: none;
   flex: none;
   position: relative;
-  z-index: 30;
+  z-index: 40;
 }
 .brand {
   display: flex;
@@ -230,20 +334,21 @@ async function invoke(action) {
   padding-left: 4px;
 }
 .mark {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
-  border-radius: 7px;
-  background: var(--accent);
-  color: #ffffff;
-  box-shadow: 0 4px 12px -3px var(--accent);
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset;
   flex: none;
 }
 .name {
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.14em;
   color: var(--text);
 }
 .hint {
@@ -257,6 +362,180 @@ async function invoke(action) {
 }
 .spacer {
   flex: 1;
+}
+
+/* Cult UI DynamicIsland */
+.island-wrap {
+  position: relative;
+  flex: none;
+}
+.island-pill {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--glass);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.09) inset;
+  color: var(--text);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  transition: all 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  max-width: 360px;
+}
+.island-pill:hover,
+.island-pill.open {
+  border-color: var(--accent);
+  transform: translateY(-0.5px);
+}
+.island-text {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.island-tag {
+  font-size: 10px;
+  color: var(--text-3);
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  flex: none;
+}
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+  flex: none;
+}
+.eq i {
+  display: block;
+  width: 2px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-3);
+}
+.eq.running i {
+  background: var(--accent);
+  animation: eqPulse 1.05s ease-in-out infinite;
+}
+.eq.running i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.eq.running i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+@keyframes eqPulse {
+  0%, 100% { height: 4px; opacity: 0.5; }
+  50% { height: 11px; opacity: 1; }
+}
+
+.island-pop {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 368px;
+  padding: 13px;
+  border-radius: 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  box-shadow: var(--shadow-lg), 0 1px 0 rgba(255, 255, 255, 0.1) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  z-index: 80;
+}
+.island-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.is-cell {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.is-cell span {
+  font-size: 9.5px;
+  color: var(--text-3);
+}
+.is-cell b {
+  font-size: 11.5px;
+  color: var(--text);
+}
+.island-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ir-label {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.ir-pills,
+.ir-tones {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.ir-chip,
+.tone-chip {
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.ir-chip:hover,
+.tone-chip:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+.ir-chip.on,
+.tone-chip.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.tone-chip i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.pulse-btn {
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.pulse-btn:hover {
+  background: var(--btn-bg-hover);
 }
 
 .tb-menu-wrap {
@@ -296,7 +575,7 @@ async function invoke(action) {
 }
 .update-pill:hover {
   background: var(--accent);
-  color: #ffffff;
+  color: #04060b;
 }
 .update-pill[data-tone="ready"] {
   border-color: var(--ok);
@@ -305,7 +584,7 @@ async function invoke(action) {
 }
 .update-pill[data-tone="ready"]:hover {
   background: var(--ok);
-  color: #ffffff;
+  color: #04060b;
 }
 .swatch-dot {
   width: 11px;
@@ -337,11 +616,12 @@ async function invoke(action) {
   border-radius: 14px;
   border: 1px solid var(--line-strong);
   background: var(--panel);
+  backdrop-filter: blur(24px);
   box-shadow: var(--shadow-lg);
-  z-index: 60;
+  z-index: 70;
 }
 .theme-pop {
-  width: 266px;
+  width: 274px;
 }
 .speed-pop {
   width: 230px;
@@ -529,8 +809,14 @@ async function invoke(action) {
   transform: rotate(-45deg);
 }
 
+@media (max-width: 980px) {
+  .hint,
+  .island-tag {
+    display: none;
+  }
+}
 @media (max-width: 760px) {
-  .hint {
+  .island-wrap {
     display: none;
   }
 }

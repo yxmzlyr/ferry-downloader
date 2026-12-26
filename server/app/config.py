@@ -42,7 +42,7 @@ TASK_WORKSPACE = DATA_DIR / "tasks"
 DB_PATH = DATA_DIR / "duocheng.db"
 
 APP_NAME = "Ferry"
-APP_VERSION = "2.10.1"
+APP_VERSION = "3.0.0"
 
 def _default_download_dir() -> Path:
     for drive in ("D:/", "E:/", "F:/", "G:/"):
@@ -87,7 +87,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "bt_port": 6881,
     "bt_upload_limit": 500,
     "update_source": "https://raw.githubusercontent.com/yxmzlyr/ferry-downloader/main/release/manifest.json",
-    "ui_theme": "arc",
+    "ui_theme": "obsidian",
     "ui_layout": "bento",
 }
 

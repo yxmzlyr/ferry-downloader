@@ -1,10 +1,64 @@
 /* ============================================================================
-   Ferry（多程下载器）· Arc Studio Bento 多皮肤设计系统
-   支持 5 套完整皮肤：arc / linear / sequoia / raycast / paper
+   Ferry（多程下载器）· v3.0 粒子星核（Particle Core）多皮肤设计系统
+   支持 6 套完整皮肤：obsidian（默认） / arc / linear / sequoia / raycast / paper
 ============================================================================ */
 
+/* ---------- 皮肤 0: Particle Obsidian（粒子星核 · v3.0 默认高定） ---------- */
 :root,
+:root[data-theme="obsidian"] {
+  --frame-bg:
+    radial-gradient(ellipse 68% 52% at 36% 24%, rgba(186, 214, 255, 0.065), transparent 64%),
+    radial-gradient(ellipse 52% 45% at 84% 86%, rgba(165, 196, 255, 0.045), transparent 60%),
+    #030509;
+  --canvas-bg: radial-gradient(circle at 38% 42%, #0c1221 0%, #050810 56%, #020408 100%);
+  --canvas-border: rgba(255, 255, 255, 0.095);
+  --canvas-shadow:
+    0 32px 96px -22px rgba(0, 0, 0, 0.94),
+    0 1px 0 rgba(255, 255, 255, 0.11) inset;
+
+  --bg: #030509;
+  --panel: rgba(9, 12, 20, 0.8);
+  --panel-2: rgba(14, 19, 32, 0.72);
+  --panel-hover: rgba(20, 27, 44, 0.88);
+  --glass: rgba(8, 11, 20, 0.84);
+  --orbit-dot: rgba(226, 232, 240, 0.085);
+
+  --line: rgba(255, 255, 255, 0.088);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --rule: rgba(255, 255, 255, 0.06);
+
+  --text: #f8fafc;
+  --text-2: #a5b4c8;
+  --text-3: #64748b;
+  --text-4: #475569;
+
+  --accent: #bae6fd;
+  --accent-ink: #e0f2fe;
+  --accent-soft: rgba(186, 230, 253, 0.14);
+  --ok: #34d399;
+  --ok-ink: #6ee7b7;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fde68a;
+  --warn-soft: rgba(253, 230, 138, 0.14);
+  --bad: #fca5a5;
+  --bad-soft: rgba(248, 113, 113, 0.16);
+
+  --btn-bg: #f8fafc;
+  --btn-bg-hover: #e2e8f0;
+  --btn-fg: #04060b;
+
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.07) inset, 0 12px 30px -16px rgba(0, 0, 0, 0.72);
+  --shadow-lg: 0 36px 96px -20px rgba(0, 0, 0, 0.92);
+  --scrim: rgba(2, 4, 10, 0.72);
+  --scroll-thumb: rgba(255, 255, 255, 0.16);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.3);
+
+  color-scheme: dark;
+}
+
+/* ---------- 皮肤 1: Arc Aurora（极光画框） ---------- */
 :root[data-theme="arc"] {
+  --orbit-dot: rgba(30, 41, 59, 0.11);
   --frame-bg: linear-gradient(135deg, #d7e3ff 0%, #f1defa 48%, #d7f3ef 100%);
   --canvas-bg: rgba(255, 255, 255, 0.9);
   --canvas-border: rgba(255, 255, 255, 0.92);

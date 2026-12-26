@@ -15,14 +15,14 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
-import socket
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
+
+from .net import detect_local_proxy, effective_proxy as _effective_proxy
 
 try:  # yt-dlp 是可选依赖，缺失时本模块整体降级为「不提取」
     import yt_dlp
@@ -59,44 +59,6 @@ _AUTH_ERROR_MARKERS = (
 _EXTRACT_TIMEOUT = 25.0  # 提取超时上限：宁可回退为直链，也不能让创建任务卡死
 _EXTRACT_CACHE_TTL = 300.0
 _EXTRACT_CACHE: dict[tuple[str, str, str, str, bool], tuple[float, "Extraction"]] = {}
-
-
-_LOCAL_PROXY_CANDIDATES: tuple[tuple[int, str], ...] = (
-    (7897, "http"),
-    (7890, "http"),
-    (10809, "http"),
-    (7891, "http"),
-    (2080, "http"),
-    (10808, "socks5"),
-    (1080, "socks5"),
-    (1081, "socks5"),
-)
-
-
-def detect_local_proxy() -> dict[str, str | None]:
-    """自动识别本机代理：优先读取 Windows 系统代理，其次探测常见本地代理端口。"""
-    try:
-        proxies = urllib.request.getproxies()
-        sys_proxy = proxies.get("https") or proxies.get("http")
-        if sys_proxy:
-            return {"proxy": sys_proxy, "source": "system"}
-    except Exception:
-        pass
-    for port, scheme in _LOCAL_PROXY_CANDIDATES:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.08):
-                return {"proxy": f"{scheme}://127.0.0.1:{port}", "source": "local_port"}
-        except OSError:
-            continue
-    return {"proxy": None, "source": "none"}
-
-
-def _effective_proxy(proxy: str | None) -> str | None:
-    """用户未显式配置代理时，自动识别 Windows 系统代理或本地代理端口。"""
-    text = str(proxy or "").strip()
-    if text:
-        return text
-    return detect_local_proxy().get("proxy")
 
 
 @dataclass

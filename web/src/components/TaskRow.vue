@@ -9,6 +9,7 @@ const props = defineProps({
   task: { type: Object, required: true },
   index: { type: Number, default: 0 },
   selected: { type: Boolean, default: false },
+  compact: { type: Boolean, default: false },
 });
 const emit = defineEmits(["select", "pause", "resume", "cancel", "remove", "reveal", "open", "context"]);
 
@@ -92,7 +93,7 @@ onBeforeUnmount(() => clearTimeout(timer));
 <template>
   <article
     class="row"
-    :class="{ selected }"
+    :class="{ selected, compact }"
     :data-status="task.status"
     @click="emit('select', task.id)"
     @contextmenu.prevent="onContext"
@@ -198,6 +199,32 @@ onBeforeUnmount(() => clearTimeout(timer));
 .row.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent), var(--shadow);
+}
+.row.compact {
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.03);
+  box-shadow: none;
+}
+:root[data-theme="arc"] .row.compact,
+:root[data-theme="sequoia"] .row.compact,
+:root[data-theme="paper"] .row.compact {
+  background: var(--panel);
+}
+.row.compact:hover {
+  background: var(--panel-hover);
+}
+.row.compact .kind-box {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.row.compact .name {
+  font-size: 12.5px;
+}
+.row.compact .pct {
+  font-size: 12px;
 }
 
 .card-head {

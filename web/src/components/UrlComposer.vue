@@ -771,10 +771,12 @@ defineExpose({
 
 <style scoped>
 .composer {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
+  background: var(--glass);
+  backdrop-filter: blur(24px) saturate(1.15);
+  -webkit-backdrop-filter: blur(24px) saturate(1.15);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 .composer:focus-within,
@@ -922,10 +924,12 @@ defineExpose({
   border-top: 1px solid var(--line);
   padding: 13px 15px 14px;
   background: var(--panel-2);
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: 290px;
+  overflow-y: auto;
 }
 .ticket-head {
   display: flex;
@@ -1203,10 +1207,12 @@ defineExpose({
   border-top: 1px solid var(--line);
   padding: 12px 14px 12px;
   background: var(--panel-2);
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
 }
 .quark-head {
   display: flex;

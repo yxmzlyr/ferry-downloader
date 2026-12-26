@@ -19,6 +19,10 @@ def _engine(request: Request) -> Engine:
     return request.app.state.engine
 
 
+def _proxy(settings: dict[str, Any]) -> str | None:
+    return str(settings.get("proxy") or "").strip() or None
+
+
 def _save_cookie(engine: Engine, cookie: str) -> None:
     engine.settings_repo.patch({"quark_cookie": quark._normalize_cookie(cookie)})
     engine.apply_settings()
@@ -51,7 +55,7 @@ async def quark_status(request: Request) -> dict[str, Any]:
         }
     cookie, source, error = await quark.effective_cookie(settings)
     if cookie:
-        ok, nickname, err = await quark.validate_cookie(cookie)
+        ok, nickname, err = await quark.validate_cookie(cookie, proxy=_proxy(settings))
         return {
             "logged_in": ok,
             "cookie_present": False,
@@ -70,8 +74,9 @@ async def quark_status(request: Request) -> dict[str, Any]:
 
 @router.post("/login/qr")
 async def quark_login_qr(request: Request) -> dict[str, Any]:
+    settings = _engine(request).settings()
     try:
-        return await quark.start_qr_login()
+        return await quark.start_qr_login(proxy=_proxy(settings))
     except QuarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -97,7 +102,7 @@ async def quark_login_import(request: Request, payload: QuarkImportRequest) -> d
         cookie = await quark.cookie_from_browser(browser)
     except QuarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    ok, nickname, error = await quark.validate_cookie(cookie)
+    ok, nickname, error = await quark.validate_cookie(cookie, proxy=_proxy(settings))
     if not ok:
         raise HTTPException(
             status_code=400,
@@ -121,9 +126,15 @@ async def quark_logout(request: Request) -> dict[str, Any]:
 
 
 @router.post("/list")
-async def quark_list(payload: QuarkListRequest) -> dict[str, Any]:
+async def quark_list(request: Request, payload: QuarkListRequest) -> dict[str, Any]:
+    settings = _engine(request).settings()
     try:
-        return await quark.list_share(payload.url, payload.passcode or None, payload.pdir_fid or "0")
+        return await quark.list_share(
+            payload.url,
+            payload.passcode or None,
+            payload.pdir_fid or "0",
+            proxy=_proxy(settings),
+        )
     except QuarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -132,6 +143,7 @@ async def quark_list(payload: QuarkListRequest) -> dict[str, Any]:
 async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dict[str, Any]:
     engine = _engine(request)
     settings = engine.settings()
+    proxy = _proxy(settings)
     directory = _resolve_directory(payload.directory, engine)
     cookie, _source, cookie_error = await quark.effective_cookie(settings)
     if not cookie:
@@ -141,7 +153,9 @@ async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dic
         raise HTTPException(status_code=400, detail=detail)
     selections = [item.model_dump() for item in payload.items]
     try:
-        expanded = await quark.expand_selection(payload.url, payload.passcode or None, selections)
+        expanded = await quark.expand_selection(
+            payload.url, payload.passcode or None, selections, proxy=proxy
+        )
     except QuarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     errors: list[str] = list(expanded.get("errors") or [])
@@ -151,7 +165,9 @@ async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dic
             detail += "：" + "；".join(errors[:3])
         raise HTTPException(status_code=400, detail=detail)
     try:
-        resolved = await quark.resolve_files(cookie, payload.url, payload.passcode or None, expanded["files"])
+        resolved = await quark.resolve_files(
+            cookie, payload.url, payload.passcode or None, expanded["files"], proxy=proxy
+        )
     except QuarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     errors.extend(resolved.get("errors") or [])

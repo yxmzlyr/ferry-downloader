@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
+from .net import effective_proxy
 from .resolver import ResolvedLink, register
 
 _SHARE_ID_RE = re.compile(r"/s/([0-9A-Za-z]+)")
@@ -60,12 +61,34 @@ class QuarkError(Exception):
     """可直接展示给用户的夸克接口错误。"""
 
 
-def _new_client() -> httpx.AsyncClient:
+def _new_client(proxy: str | None = None) -> httpx.AsyncClient:
     return httpx.AsyncClient(
+        proxy=effective_proxy(proxy),
         trust_env=False,
         timeout=httpx.Timeout(20.0, connect=15.0),
         headers=_BASE_HEADERS,
     )
+
+
+def _network_reason(exc: httpx.HTTPError, proxy: str | None = None) -> str:
+    detail = str(exc).strip()
+    if isinstance(exc, httpx.TransportError):
+        if effective_proxy(proxy):
+            hint = "请检查网络，或切换代理节点 / 将 quark.cn 设为直连后重试"
+        else:
+            hint = "请检查网络后重试"
+        tech = type(exc).__name__ + (f": {detail}" if detail else "")
+        if isinstance(exc, httpx.TimeoutException):
+            kind = "连接超时" if isinstance(exc, httpx.ConnectTimeout) else "响应超时"
+            return f"{kind}（{hint}；{tech}）"
+        if isinstance(exc, httpx.NetworkError):
+            return f"连接夸克失败（{hint}；{tech}）"
+        return f"网络请求异常（{hint}；{tech}）"
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+
+def _network_error(action: str, exc: httpx.HTTPError, proxy: str | None = None) -> str:
+    return f"{action}失败：{_network_reason(exc, proxy)}"
 
 
 def _api_ok(data: Any) -> bool:
@@ -202,13 +225,18 @@ async def _fetch_share_items(
     return items, truncated
 
 
-async def list_share(url: str, passcode: str | None = None, pdir_fid: str = "0") -> dict[str, Any]:
+async def list_share(
+    url: str,
+    passcode: str | None = None,
+    pdir_fid: str = "0",
+    proxy: str | None = None,
+) -> dict[str, Any]:
     """列出指定目录（默认根目录）的全部条目，供前端文件树浏览。"""
     pwd_id, pwd = _extract_share_params(url, passcode)
     if not pwd_id:
         raise QuarkError("无法从链接中识别夸克分享 ID（应为 https://pan.quark.cn/s/...）")
     try:
-        async with _new_client() as client:
+        async with _new_client(proxy) as client:
             info = await _fetch_share_token(client, pwd_id, pwd)
             raw_items, truncated = await _fetch_share_items(
                 client, pwd_id, info["stoken"], str(pdir_fid or "0")
@@ -216,7 +244,7 @@ async def list_share(url: str, passcode: str | None = None, pdir_fid: str = "0")
     except QuarkError:
         raise
     except httpx.HTTPError as exc:
-        raise QuarkError(f"夸克网络请求失败：{type(exc).__name__}: {exc}") from exc
+        raise QuarkError(_network_error("读取夸克分享", exc, proxy)) from exc
     items = [_public_item(raw, str(pdir_fid or "0")) for raw in raw_items]
     items = [item for item in items if item["fid"]]
     return {
@@ -232,6 +260,7 @@ async def expand_selection(
     url: str,
     passcode: str | None,
     selections: list[dict[str, Any]],
+    proxy: str | None = None,
 ) -> dict[str, Any]:
     """把前端勾选的条目（文件或文件夹）展开成待下载文件清单。
 
@@ -254,7 +283,7 @@ async def expand_selection(
         files.append(item)
 
     try:
-        async with _new_client() as client:
+        async with _new_client(proxy) as client:
             info = await _fetch_share_token(client, pwd_id, pwd)
             stoken = info["stoken"]
             cache: dict[str, tuple[list[dict[str, Any]], bool]] = {}
@@ -300,7 +329,7 @@ async def expand_selection(
     except QuarkError:
         raise
     except httpx.HTTPError as exc:
-        raise QuarkError(f"读取分享目录失败：{type(exc).__name__}: {exc}") from exc
+        raise QuarkError(_network_error("读取分享目录", exc, proxy)) from exc
 
     return {"files": files, "errors": errors, "truncated": truncated_any}
 
@@ -454,6 +483,7 @@ async def resolve_files(
     url: str,
     passcode: str | None,
     files: list[dict[str, Any]],
+    proxy: str | None = None,
 ) -> dict[str, Any]:
     """把已展开的文件清单转存并换取下载直链。返回 {files, errors, title, cookie}。
 
@@ -470,7 +500,7 @@ async def resolve_files(
     errors: list[str] = []
     refreshed_cookie = cookie
     try:
-        async with _new_client() as client:
+        async with _new_client(proxy) as client:
             info = await _fetch_share_token(client, pwd_id, pwd)
             for parent_fid, group in groups.items():
                 try:
@@ -490,7 +520,7 @@ async def resolve_files(
     except QuarkError:
         raise
     except httpx.HTTPError as exc:
-        raise QuarkError(f"夸克网络请求失败：{type(exc).__name__}: {exc}") from exc
+        raise QuarkError(_network_error("夸克网络请求", exc, proxy)) from exc
     return {"files": results, "errors": errors, "title": info["title"], "cookie": refreshed_cookie}
 
 
@@ -581,9 +611,9 @@ async def effective_cookie(settings: dict[str, Any]) -> tuple[str, str, str]:
     return "", "", ""
 
 
-async def validate_cookie(cookie: str) -> tuple[bool, str, str]:
+async def validate_cookie(cookie: str, proxy: str | None = None) -> tuple[bool, str, str]:
     try:
-        async with _new_client() as client:
+        async with _new_client(proxy) as client:
             resp = await client.get(
                 "https://pan.quark.cn/account/info",
                 params={"fr": "pc", "platform": "pc"},
@@ -593,7 +623,7 @@ async def validate_cookie(cookie: str) -> tuple[bool, str, str]:
                 return False, "", f"HTTP {resp.status_code}"
             data = resp.json()
     except httpx.HTTPError as exc:
-        return False, "", f"网络错误：{type(exc).__name__}"
+        return False, "", _network_error("查询夸克登录态", exc, proxy)
     except ValueError:
         return False, "", "返回内容不是 JSON"
     if not isinstance(data, dict):
@@ -638,9 +668,10 @@ def _qr_public(session: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def start_qr_login() -> dict[str, Any]:
+async def start_qr_login(proxy: str | None = None) -> dict[str, Any]:
+    route_proxy = effective_proxy(proxy)
     try:
-        async with _new_client() as client:
+        async with _new_client(route_proxy) as client:
             resp = await client.get(
                 f"{_LOGIN_API}/getTokenForQrcodeLogin",
                 params={"client_id": "532", "v": "1.2", "request_id": str(uuid.uuid4())},
@@ -662,6 +693,7 @@ async def start_qr_login() -> dict[str, Any]:
                 "message": "请使用夸克 App 扫描二维码并确认登录",
                 "nickname": "",
                 "cookie": "",
+                "proxy": route_proxy or "",
             }
             _QR_SESSIONS[session_id] = session
             _purge_qr_sessions(now)
@@ -675,12 +707,12 @@ async def start_qr_login() -> dict[str, Any]:
     except QuarkError:
         raise
     except httpx.HTTPError as exc:
-        raise QuarkError(f"获取夸克登录二维码失败：{type(exc).__name__}: {exc}") from exc
+        raise QuarkError(_network_error("获取夸克登录二维码", exc, route_proxy)) from exc
 
 
-async def _exchange_ticket(ticket: str) -> tuple[str, str, str]:
+async def _exchange_ticket(ticket: str, proxy: str | None = None) -> tuple[str, str, str]:
     try:
-        async with _new_client() as client:
+        async with _new_client(proxy) as client:
             resp = await client.get(
                 "https://pan.quark.cn/account/info",
                 params={"st": ticket, "lw": "scan"},
@@ -690,7 +722,7 @@ async def _exchange_ticket(ticket: str) -> tuple[str, str, str]:
             data = resp.json()
             cookie = _jar_to_cookie(client.cookies.jar)
     except httpx.HTTPError as exc:
-        return "", "", f"获取夸克登录信息失败：{type(exc).__name__}"
+        return "", "", _network_error("获取夸克登录信息", exc, proxy)
     except ValueError:
         return "", "", "夸克登录接口返回异常"
     if not isinstance(data, dict):
@@ -720,8 +752,9 @@ async def poll_qr_login(session_id: str) -> dict[str, Any]:
         session["status"] = "expired"
         session["message"] = "二维码已过期，请重新获取"
         return _qr_public(session)
+    route_proxy = str(session.get("proxy") or "").strip() or None
     try:
-        async with _new_client() as client:
+        async with _new_client(route_proxy) as client:
             resp = await client.get(
                 f"{_LOGIN_API}/getServiceTicketByQrcodeToken",
                 params={
@@ -735,7 +768,11 @@ async def poll_qr_login(session_id: str) -> dict[str, Any]:
                 return {"status": "waiting", "message": f"登录状态查询失败（HTTP {resp.status_code}）", "nickname": ""}
             data = resp.json()
     except httpx.HTTPError as exc:
-        return {"status": "waiting", "message": f"网络波动，稍后重试（{type(exc).__name__}）", "nickname": ""}
+        return {
+            "status": "waiting",
+            "message": f"网络波动，稍后重试（{_network_reason(exc, route_proxy)}）",
+            "nickname": "",
+        }
     except ValueError:
         return {"status": "waiting", "message": "登录状态返回异常，稍后重试", "nickname": ""}
 
@@ -743,7 +780,7 @@ async def poll_qr_login(session_id: str) -> dict[str, Any]:
     members = (data.get("data") or {}).get("members") or {}
     ticket = str(members.get("service_ticket") or "")
     if status_code == 2000000 and ticket:
-        cookie, nickname, error = await _exchange_ticket(ticket)
+        cookie, nickname, error = await _exchange_ticket(ticket, route_proxy)
         if not cookie:
             return {"status": "error", "message": error or "获取夸克 Cookie 失败，请重试", "nickname": ""}
         session.update(status="success", cookie=cookie, nickname=nickname, message="登录成功")
@@ -808,7 +845,8 @@ async def resolve_quark(_client: Any, url: str, headers: dict[str, str]) -> Reso
         if any(token in raw_cookie for token in ("__pus=", "__kp=", "__puus=", "__kps=")):
             quark_cookie = raw_cookie
     try:
-        async with _new_client() as qc:
+        route_proxy = effective_proxy(None)
+        async with _new_client(route_proxy) as qc:
             info = await _fetch_share_token(qc, pwd_id, passcode)
             display_name, file_item, parent_fid, root_count = await _find_first_file(qc, pwd_id, info["stoken"])
             if not display_name and not file_item:
@@ -830,7 +868,7 @@ async def resolve_quark(_client: Any, url: str, headers: dict[str, str]) -> Reso
                     error=f"已识别夸克文件夹《{display_name}》，请粘贴分享链接后在解析面板中展开文件夹并勾选下载",
                 )
             file_public = _public_item(file_item, parent_fid)
-            resolved = await resolve_files(quark_cookie, url, passcode, [file_public])
+            resolved = await resolve_files(quark_cookie, url, passcode, [file_public], proxy=route_proxy)
             if not resolved["files"]:
                 error = "；".join(resolved["errors"]) or "夸克直链获取失败"
                 return ResolvedLink(ok=False, error=error)
@@ -845,4 +883,4 @@ async def resolve_quark(_client: Any, url: str, headers: dict[str, str]) -> Reso
     except QuarkError as exc:
         return ResolvedLink(ok=False, filename="", error=str(exc))
     except httpx.HTTPError as exc:
-        return ResolvedLink(ok=False, error=f"夸克网络请求失败：{type(exc).__name__}: {exc}")
+        return ResolvedLink(ok=False, error=_network_error("夸克网络请求", exc, route_proxy))

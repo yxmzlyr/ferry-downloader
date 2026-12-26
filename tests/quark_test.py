@@ -22,6 +22,8 @@ def _mock_transport(state: dict):
     async def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         params = dict(request.url.params)
+        if state.get("timeout_qr") and path.endswith("/getTokenForQrcodeLogin"):
+            raise httpx.ConnectTimeout("", request=request)
         if path.endswith("/getTokenForQrcodeLogin"):
             return httpx.Response(200, json={"status": 2000000, "data": {"members": {"token": "qr-token"}}})
         if path.endswith("/getServiceTicketByQrcodeToken"):
@@ -79,14 +81,21 @@ class QuarkTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = {}
         self.transport = _mock_transport(self.state)
+        self.client_calls = []
 
-        def client():
+        def client(*args, **kwargs):
+            self.client_calls.append(args[0] if args else kwargs.get("proxy"))
             return httpx.AsyncClient(transport=self.transport, headers=quark._BASE_HEADERS)
 
         self.patch = patch.object(quark, "_new_client", side_effect=client)
+        self.proxy_patch = patch.object(
+            quark, "effective_proxy", side_effect=lambda proxy=None: str(proxy or "").strip() or None
+        )
         self.patch.start()
+        self.proxy_patch.start()
 
     async def asyncTearDown(self):
+        self.proxy_patch.stop()
         self.patch.stop()
 
     async def test_extract_params(self):
@@ -196,6 +205,47 @@ class QuarkTests(unittest.IsolatedAsyncioTestCase):
         result = await quark.resolve_files("__pus=1; __puus=2", "https://pan.quark.cn/s/abc123", None, files)
         self.assertIn("cookie", result)
         self.assertEqual(result["files"][0]["url"], "https://dl.example/saved-f1?sig=1")
+
+    async def test_new_client_uses_explicit_or_detected_proxy(self):
+        self.patch.stop()
+        try:
+            with patch.object(quark, "effective_proxy", return_value="http://127.0.0.1:7897") as detect, patch.object(
+                quark.httpx, "AsyncClient"
+            ) as client_cls:
+                quark._new_client()
+                self.assertEqual(client_cls.call_args.kwargs["proxy"], "http://127.0.0.1:7897")
+                self.assertFalse(client_cls.call_args.kwargs["trust_env"])
+                detect.assert_called_with(None)
+            with patch.object(quark, "effective_proxy", side_effect=lambda p=None: p), patch.object(
+                quark.httpx, "AsyncClient"
+            ) as client_cls:
+                quark._new_client("socks5://127.0.0.1:1080")
+                self.assertEqual(client_cls.call_args.kwargs["proxy"], "socks5://127.0.0.1:1080")
+        finally:
+            self.patch.start()
+
+    async def test_qr_login_reuses_proxy_for_start_poll_and_ticket(self):
+        proxy = "http://127.0.0.1:7897"
+        start = await quark.start_qr_login(proxy=proxy)
+        self.assertEqual(quark._QR_SESSIONS[start["session_id"]]["proxy"], proxy)
+        self.state["scanned"] = True
+        result = await quark.poll_qr_login(start["session_id"])
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(self.client_calls, [proxy, proxy, proxy])
+
+    async def test_qr_connect_timeout_has_actionable_proxy_hint(self):
+        self.state["timeout_qr"] = True
+        with self.assertRaises(quark.QuarkError) as ctx:
+            await quark.start_qr_login(proxy="http://127.0.0.1:7897")
+        message = str(ctx.exception)
+        self.assertIn("获取夸克登录二维码失败：连接超时", message)
+        self.assertIn("切换代理节点", message)
+        self.assertIn("ConnectTimeout", message)
+        self.assertNotIn("ConnectTimeout: ）", message)
+
+    async def test_list_share_forwards_proxy(self):
+        await quark.list_share("https://pan.quark.cn/s/abc123", proxy="http://127.0.0.1:7897")
+        self.assertEqual(self.client_calls, ["http://127.0.0.1:7897"])
 
 
 if __name__ == "__main__":

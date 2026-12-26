@@ -33,7 +33,7 @@ const draft = reactive({
   quark_cookie: props.settings.quark_cookie || "",
   youtube_guest: props.settings.youtube_guest ?? true,
   proxy: props.settings.proxy || "",
-  ui_theme: props.theme || props.settings.ui_theme || "arc",
+  ui_theme: props.theme || props.settings.ui_theme || "obsidian",
 });
 
 function pickTheme(id) {
