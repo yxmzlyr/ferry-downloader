@@ -90,9 +90,21 @@ function onKey(ev) {
   if (ev.key === "Escape") openMenu.value = "";
 }
 
-async function syncMaximizedState() {
+async function syncWindowChrome() {
   try {
-    const isMax = await window.pywebview?.api?.is_maximized?.();
+    const api = window.pywebview?.api;
+    if (!api) return;
+    if (api.get_corner_info) {
+      const info = await api.get_corner_info();
+      if (info) {
+        maximized.value = Boolean(info.maximized);
+        document.documentElement.dataset.maximized = info.maximized ? "1" : "0";
+        document.documentElement.dataset.cornerMode = info.mode || "none";
+        document.documentElement.style.setProperty("--win-radius", `${Number(info.radius) || 0}px`);
+        return;
+      }
+    }
+    const isMax = await api.is_maximized?.();
     if (typeof isMax === "boolean") {
       maximized.value = isMax;
       document.documentElement.dataset.maximized = isMax ? "1" : "0";
@@ -102,24 +114,27 @@ async function syncMaximizedState() {
   }
 }
 
+let chromeTimer = null;
+
 onMounted(() => {
-  if (window.pywebview) {
+  const initNative = () => {
     native.value = true;
     document.documentElement.dataset.desktop = "1";
-    syncMaximizedState();
-  }
-  window.addEventListener("pywebviewready", () => {
-    native.value = true;
-    document.documentElement.dataset.desktop = "1";
-    syncMaximizedState();
-  });
-  window.addEventListener("resize", syncMaximizedState);
+    syncWindowChrome();
+    // polish_window 会在页面切换后约 1-2 秒内完成 DWM / SetWindowRgn 挂载，再同步一次
+    clearTimeout(chromeTimer);
+    chromeTimer = window.setTimeout(syncWindowChrome, 1800);
+  };
+  if (window.pywebview) initNative();
+  window.addEventListener("pywebviewready", initNative);
+  window.addEventListener("resize", syncWindowChrome);
   window.addEventListener("click", onDocClick);
   window.addEventListener("keydown", onKey);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("resize", syncMaximizedState);
+  clearTimeout(chromeTimer);
+  window.removeEventListener("resize", syncWindowChrome);
   window.removeEventListener("click", onDocClick);
   window.removeEventListener("keydown", onKey);
 });
@@ -139,6 +154,7 @@ async function invoke(action) {
     else {
       maximized.value = await api.toggle_maximize();
       document.documentElement.dataset.maximized = maximized.value ? "1" : "0";
+      window.setTimeout(syncWindowChrome, 120);
     }
   } catch (error) {
     api.debug_log?.(`invoke ${action} failed: ${error?.message || error}`);

@@ -49,7 +49,6 @@ LOADING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{height:100%;margin:0;background:#04060b;color:#f1f5f9;
 font-family:'Segoe UI','Microsoft YaHei',sans-serif}
 .stage{height:100%;display:grid;place-items:center;padding:24px;box-sizing:border-box;
-border-radius:14px;border:1px solid rgba(255,255,255,.14);overflow:hidden;
 background:radial-gradient(circle at 50% 42%,#0c1221 0%,#04060b 68%)}
 .box{text-align:center;width:100%;max-width:520px}
 .brand{font-size:22px;font-weight:600;letter-spacing:.34em;color:#f8fafc}
@@ -234,6 +233,18 @@ class WindowApi:
         except Exception:
             return False
 
+    def get_corner_info(self) -> dict:
+        handle = self._hwnd()
+        if not handle or os.name != "nt":
+            return {"mode": "none", "radius": 0, "maximized": False}
+        state = _NC_FRAME_STATE.get(handle) or {}
+        zoomed = self.is_maximized()
+        if state.get("dwm_round"):
+            return {"mode": "dwm", "radius": 8, "maximized": zoomed}
+        if state.get("rgn_applied"):
+            return {"mode": "rgn", "radius": _CORNER_RADIUS_DIP, "maximized": zoomed}
+        return {"mode": "none", "radius": 0, "maximized": zoomed}
+
     def toggle_maximize(self) -> bool:
         _bootlog("api: toggle_maximize")
         handle = self._hwnd()
@@ -407,25 +418,75 @@ _NC_FRAME_STATE: dict = {}
 
 
 _CORNER_RADIUS_DIP = 14
+# Win11 DWM 硬件圆角必须保留 WS_CAPTION | WS_THICKFRAME 样式位（标题栏由 WM_NCCALCSIZE=0 彻底隐藏）
+_DWM_ROUND_STYLE_MASK = 0x00C70000  # WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+
+
+def _init_win32_corner_prototypes() -> None:
+    """为 64 位 Windows 显式声明 Win32/GDI/DWM 函数签名，防止 HRGN/HWND 64 位指针截断溢出。"""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    dwmapi = ctypes.windll.dwmapi
+
+    gdi32.CreateRoundRectRgn.argtypes = [
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ]
+    gdi32.CreateRoundRectRgn.restype = wintypes.HRGN
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteObject.restype = wintypes.BOOL
+
+    user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
+    user32.SetWindowRgn.restype = ctypes.c_int
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.IsZoomed.restype = wintypes.BOOL
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowRect.restype = wintypes.BOOL
+    if hasattr(user32, "GetDpiForWindow"):
+        user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+        user32.GetDpiForWindow.restype = wintypes.UINT
+
+    dwmapi.DwmSetWindowAttribute.argtypes = [
+        wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+    ]
+    dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+    dwmapi.DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    dwmapi.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
 
 
 def _try_dwm_rounded_corners(handle: int) -> bool:
-    """Windows 11 原生 DWM 硬件圆角 + 阴影；返回 True 表示由 DWM 接管圆角。
-    注意：Win10 不支持属性 33，失败时不要调 DwmExtendFrameIntoClientArea，
-    避免与 SetWindowRgn 叠加产生底部 1px 玻璃亮线瑕疵。
+    """Windows 11 原生 DWM 硬件圆角 + 边框 + 阴影；返回 True 表示由 DWM 接管圆角。
+    关键：pywebview frameless=True 会去掉 WS_CAPTION，而 Win11 DWM 必须有 WS_CAPTION
+    才会真正把窗口裁成硬件抗锯齿圆角（标题栏已由 WM_NCCALCSIZE=0 完全隐藏）。
     """
     if os.name != "nt" or not handle:
         return False
     try:
         import ctypes
 
+        _init_win32_corner_prototypes()
+        user32 = ctypes.windll.user32
         dwmapi = ctypes.windll.dwmapi
 
-        # 先检测 Win11 DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
-        pref = ctypes.c_int(2)
+        # 先尝试 Win11 属性 33（Win10 直接返回 E_INVALIDARG，不污染样式与玻璃底边）
+        pref = ctypes.c_int(2)  # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
         hr = dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(pref), ctypes.sizeof(pref))
         if hr != 0:
             return False
+
+        # Win11 确认支持：补齐 WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX，
+        # 让 DWM 真正渲染硬件抗锯齿圆角与原生阴影，同时由 WM_NCCALCSIZE=0 吃掉非客户区。
+        style = user32.GetWindowLongW(handle, -16)
+        next_style = (style & ~0x80000000) | _DWM_ROUND_STYLE_MASK  # 清 WS_POPUP，补标准窗口位
+        if next_style != style:
+            user32.SetWindowLongW(handle, -16, next_style)
+
+        # 再设一次属性 33 + 精致深空铂金 1px 原生边框色 (DWMWA_BORDER_COLOR = 34, COLORREF 0x00BBGGRR)
+        dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        border_bgr = ctypes.c_uint32(0x004A3D34)  # #343D4A 低调暗铂金细边
+        dwmapi.DwmSetWindowAttribute(handle, 34, ctypes.byref(border_bgr), ctypes.sizeof(border_bgr))
 
         class MARGINS(ctypes.Structure):
             _fields_ = [
@@ -435,11 +496,11 @@ def _try_dwm_rounded_corners(handle: int) -> bool:
                 ("cyBottomHeight", ctypes.c_int),
             ]
 
-        # Win11 硬件圆角下扩展 1px 玻璃底边，保留原生 DWM 阴影与平滑合成
         margins = MARGINS(0, 0, 0, 1)
         dwmapi.DwmExtendFrameIntoClientArea(handle, ctypes.byref(margins))
         return True
-    except Exception:
+    except Exception as exc:
+        _bootlog(f"dwm rounded corners failed: {exc!r}")
         return False
 
 
@@ -453,6 +514,7 @@ def _sync_win10_round_region(handle: int, state: dict, force: bool = False) -> N
         import ctypes
         from ctypes import wintypes
 
+        _init_win32_corner_prototypes()
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
         zoomed = bool(user32.IsZoomed(handle))
@@ -478,20 +540,24 @@ def _sync_win10_round_region(handle: int, state: dict, force: bool = False) -> N
 
         if zoomed:
             user32.SetWindowRgn(handle, None, True)
+            state["rgn_applied"] = False
             return
 
         radius = max(10, round(_CORNER_RADIUS_DIP * dpi / 96))
         diam = radius * 2
         # GDI CreateRoundRectRgn 右/下边界为开区间，必须 +1 才不会裁掉右侧/底部 1px 边框
-        gdi32.CreateRoundRectRgn.restype = wintypes.HRGN
         rgn = gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, diam, diam)
         if not rgn:
             return
         ok = user32.SetWindowRgn(handle, rgn, True)
-        if not ok:
+        if ok:
+            state["rgn_applied"] = True
+        else:
             gdi32.DeleteObject(rgn)
-    except Exception:
-        pass
+    except Exception as exc:
+        if not state.get("rgn_err_logged"):
+            state["rgn_err_logged"] = True
+            _bootlog(f"win10 round region failed: {exc!r}")
 
 
 def _remove_nc_frame(handle: int) -> None:
@@ -570,6 +636,15 @@ def _remove_nc_frame(handle: int) -> None:
         _WNDPROC_KEEPALIVE.append(proc)
         user32.SetWindowLongPtrW(handle, gwlp, ctypes.cast(proc, ctypes.c_void_p).value or 0)
         state["dwm_round"] = _try_dwm_rounded_corners(handle)
+        if not state["dwm_round"]:
+            # Win10 关键：关闭 DWM 非客户区矩形框绘制（DWMWA_NCRENDERING_POLICY=2, DWMNCRP_DISABLED=1），
+            # 彻底消除 WS_THICKFRAME 在圆角外残留的 1px 黑色直角 L 型边框，同时保留完整 8 向拖拽缩放。
+            try:
+                dwmapi = ctypes.windll.dwmapi
+                policy = ctypes.c_int(1)
+                dwmapi.DwmSetWindowAttribute(handle, 2, ctypes.byref(policy), ctypes.sizeof(policy))
+            except Exception:
+                pass
         user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)  # FRAMECHANGED
         _sync_win10_round_region(handle, state, force=True)
         _bootlog(f"nc frame removed (WM_NCCALCSIZE hook, dwm_round={state['dwm_round']})")
@@ -609,14 +684,16 @@ def _guard_nc_frame(handle: int, seconds: float = 0.0) -> None:
                 reapplied += 1
                 _bootlog(f"nc frame hook re-installed #{reapplied}")
             else:
-                # 顺手守住缩放热区：pywebview 也会把 WS_THICKFRAME 冲掉
+                # 顺手守住缩放热区：pywebview 也会把 WS_THICKFRAME / WS_CAPTION 冲掉
                 style = user32.GetWindowLongW(handle, -16)
-                if not style & 0x00040000:
-                    user32.SetWindowLongW(handle, -16, style | 0x00040000)
+                required = _DWM_ROUND_STYLE_MASK if state.get("dwm_round") else 0x00040000
+                if (style & required) != required:
+                    next_style = (style & ~0x80000000) | required if state.get("dwm_round") else (style | required)
+                    user32.SetWindowLongW(handle, -16, next_style)
                     user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)
                     thin += 1
                     if thin <= 3:
-                        _bootlog(f"thickframe kept alive #{thin}")
+                        _bootlog(f"window frame style kept alive #{thin}")
             if not state.get("dwm_round"):
                 _sync_win10_round_region(handle, state)
             if not user32.IsZoomed(handle):

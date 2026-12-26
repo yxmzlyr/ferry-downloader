@@ -572,13 +572,13 @@ onBeforeUnmount(() => {
   gap: 6px;
   overflow: hidden;
   background: var(--frame-bg);
-  border-radius: 14px;
+}
+/* 仅在 Win10 GDI 圆角裁剪模式 (rgn) 下绘制与 SetWindowRgn 1:1 对齐的 14px 细边框；
+   Win11 (dwm) 由系统 DWM 原生硬件抗锯齿圆角与 DWMWA_BORDER_COLOR 接管，绝不画双层角！ */
+:global(html[data-corner-mode="rgn"]:not([data-maximized="1"])) .shell {
+  border-radius: var(--win-radius, 14px);
   border: 1px solid var(--line-strong);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1) inset;
-}
-:global(html[data-maximized="1"]) .shell {
-  border-radius: 0;
-  border-width: 0;
 }
 
 .workspace-card {

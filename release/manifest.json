@@ -1,10 +1,17 @@
 {
-  "version": "3.0.1",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.1/ferry-3.0.1.zip",
-  "sha256": "af553a835d03f186080b843ea64ac882b530737a47e774f2f238254b3f4b3782",
-  "notes": "外框全面升级圆角边框：Win11 原生 DWM 硬件圆角，Win10 同步 14px DPI 圆角裁剪（含 +1px 防切边修正与缩放/最大化无缝切换），并与前端外层 14px 高光圆角边框同心对齐，启动页同步圆角。",
-  "size": 120278500,
+  "version": "3.0.2",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.2/ferry-3.0.2.zip",
+  "sha256": "88cced6567c21145410218a5e0d1b5fe4e2f65f4fb020f1a6f93970f5c3d3798",
+  "notes": "彻底修复无边框圆角外层黑角瑕疵：补齐 64 位 SetWindowRgn 签名防溢出；Win11 自动补全 WS_CAPTION 真正激活 DWM 硬件抗锯齿圆角与原生暗铂金细边，前端不重复绘内角；Win10 关闭 DWM 矩形外框（DWMNCRP_DISABLED）彻底消除圆角外 1px 黑色直角 L 型残留。",
+  "size": 120278479,
   "versions": [
+    {
+      "version": "3.0.2",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.2/ferry-3.0.2.zip",
+      "sha256": "88cced6567c21145410218a5e0d1b5fe4e2f65f4fb020f1a6f93970f5c3d3798",
+      "notes": "彻底修复无边框圆角外层黑角瑕疵：补齐 64 位 SetWindowRgn 签名防溢出；Win11 自动补全 WS_CAPTION 真正激活 DWM 硬件抗锯齿圆角与原生暗铂金细边，前端不重复绘内角；Win10 关闭 DWM 矩形外框（DWMNCRP_DISABLED）彻底消除圆角外 1px 黑色直角 L 型残留。",
+      "size": 120278479
+    },
     {
       "version": "3.0.1",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.1/ferry-3.0.1.zip",
