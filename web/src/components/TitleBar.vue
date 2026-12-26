@@ -90,16 +90,36 @@ function onKey(ev) {
   if (ev.key === "Escape") openMenu.value = "";
 }
 
+async function syncMaximizedState() {
+  try {
+    const isMax = await window.pywebview?.api?.is_maximized?.();
+    if (typeof isMax === "boolean") {
+      maximized.value = isMax;
+      document.documentElement.dataset.maximized = isMax ? "1" : "0";
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 onMounted(() => {
-  if (window.pywebview) native.value = true;
+  if (window.pywebview) {
+    native.value = true;
+    document.documentElement.dataset.desktop = "1";
+    syncMaximizedState();
+  }
   window.addEventListener("pywebviewready", () => {
     native.value = true;
+    document.documentElement.dataset.desktop = "1";
+    syncMaximizedState();
   });
+  window.addEventListener("resize", syncMaximizedState);
   window.addEventListener("click", onDocClick);
   window.addEventListener("keydown", onKey);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("resize", syncMaximizedState);
   window.removeEventListener("click", onDocClick);
   window.removeEventListener("keydown", onKey);
 });
@@ -116,7 +136,10 @@ async function invoke(action) {
   try {
     if (action === "min") await api.minimize();
     else if (action === "close") await api.close();
-    else maximized.value = await api.toggle_maximize();
+    else {
+      maximized.value = await api.toggle_maximize();
+      document.documentElement.dataset.maximized = maximized.value ? "1" : "0";
+    }
   } catch (error) {
     api.debug_log?.(`invoke ${action} failed: ${error?.message || error}`);
   }

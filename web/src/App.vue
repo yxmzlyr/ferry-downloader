@@ -572,6 +572,13 @@ onBeforeUnmount(() => {
   gap: 6px;
   overflow: hidden;
   background: var(--frame-bg);
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1) inset;
+}
+:global(html[data-maximized="1"]) .shell {
+  border-radius: 0;
+  border-width: 0;
 }
 
 .workspace-card {
@@ -580,7 +587,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 22px;
+  border-radius: 14px;
   border: 1px solid var(--canvas-border);
   background: var(--canvas-bg);
   box-shadow: var(--canvas-shadow);

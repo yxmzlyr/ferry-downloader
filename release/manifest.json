@@ -1,10 +1,17 @@
 {
-  "version": "3.0.0",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.0/ferry-3.0.0.zip",
-  "sha256": "a8355662a69365832f6d4062e2372d6c319b06773d4ece91bbce23edddf2993a",
-  "notes": "Ferry v3.0 粒子星核（Particle Core）全新高定界面：内置 3 种可交互 3D 光学粒子球质感（点阵星核 / 晶化光尘 / 磁流粒子）与 3 种高定色温、顶部灵动控制岛、右侧实时带宽波形遥测舱与实时队列、零遮挡底部指令栈与磁吸悬浮 Dock，支持星图与极速列表双视图无缝切换及 6 套多皮肤切换。",
-  "size": 120276631,
+  "version": "3.0.1",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.1/ferry-3.0.1.zip",
+  "sha256": "af553a835d03f186080b843ea64ac882b530737a47e774f2f238254b3f4b3782",
+  "notes": "外框全面升级圆角边框：Win11 原生 DWM 硬件圆角，Win10 同步 14px DPI 圆角裁剪（含 +1px 防切边修正与缩放/最大化无缝切换），并与前端外层 14px 高光圆角边框同心对齐，启动页同步圆角。",
+  "size": 120278500,
   "versions": [
+    {
+      "version": "3.0.1",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.1/ferry-3.0.1.zip",
+      "sha256": "af553a835d03f186080b843ea64ac882b530737a47e774f2f238254b3f4b3782",
+      "notes": "外框全面升级圆角边框：Win11 原生 DWM 硬件圆角，Win10 同步 14px DPI 圆角裁剪（含 +1px 防切边修正与缩放/最大化无缝切换），并与前端外层 14px 高光圆角边框同心对齐，启动页同步圆角。",
+      "size": 120278500
+    },
     {
       "version": "3.0.0",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.0/ferry-3.0.0.zip",
