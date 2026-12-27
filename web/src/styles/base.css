@@ -345,7 +345,7 @@ html[data-desktop="1"] body {
   background: transparent !important;
 }
 html[data-desktop="1"]:not([data-maximized="1"]) body {
-  padding: 14px;
+  padding: 16px;
 }
 html[data-desktop="1"][data-maximized="1"] body {
   padding: 0;

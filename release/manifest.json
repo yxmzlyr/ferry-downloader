@@ -1,10 +1,17 @@
 {
-  "version": "3.0.3",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.3/ferry-3.0.3.zip",
-  "sha256": "c375e9009e978dbb3eab1c5cfed90c6e29ed254566b88154cb255b1330e00601",
-  "notes": "对标「账号管理器」全面重构桌面端圆角边框：启用 WebView2 原生全透明逐像素抗锯齿合成（transparent=True, shadow=False）+ 14px 透明柔影外边距 + 单层一体化 10px 丝滑圆角细边框，彻底移除 WS_THICKFRAME 与 SetWindowRgn，100% 根除右/底白边、圆角锯齿及双层框线，内置无感 8 向边缘平滑缩放与工作区最大化。",
-  "size": 120284203,
+  "version": "3.0.4",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.4/ferry-3.0.4.zip",
+  "sha256": "827432b7636d168a48799cc20e2c74a2770215e01ae0940c240c6bdca240a885",
+  "notes": "彻底根除拖动/缩放后出现的 14px 浅灰白框：为宿主 WinForms 窗口启用 Chromium 同款 DWM 逐像素 32 位透明合成（Form.BackColor=Black + DwmExtendFrameIntoClientArea(-1) + 空模糊区 DwmEnableBlurBehindWindow + 关闭 Win11 Mica 干扰），经拖动/缩放/最小化/最大化/还原压测 100% 保持纯净抗锯齿圆角与无截断柔影。",
+  "size": 120284251,
   "versions": [
+    {
+      "version": "3.0.4",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.4/ferry-3.0.4.zip",
+      "sha256": "827432b7636d168a48799cc20e2c74a2770215e01ae0940c240c6bdca240a885",
+      "notes": "彻底根除拖动/缩放后出现的 14px 浅灰白框：为宿主 WinForms 窗口启用 Chromium 同款 DWM 逐像素 32 位透明合成（Form.BackColor=Black + DwmExtendFrameIntoClientArea(-1) + 空模糊区 DwmEnableBlurBehindWindow + 关闭 Win11 Mica 干扰），经拖动/缩放/最小化/最大化/还原压测 100% 保持纯净抗锯齿圆角与无截断柔影。",
+      "size": 120284251
+    },
     {
       "version": "3.0.3",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.3/ferry-3.0.3.zip",

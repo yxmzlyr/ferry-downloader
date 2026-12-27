@@ -48,10 +48,10 @@ if os.environ.get("FERRY_STACK_DUMP") == "1":
 LOADING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{height:100%;width:100%;margin:0;background:transparent!important;color:#f1f5f9;
 overflow:hidden;box-sizing:border-box;font-family:'Segoe UI','Microsoft YaHei',sans-serif}
-body{padding:14px}
+body{padding:16px}
 .stage{height:100%;width:100%;display:grid;place-items:center;padding:24px;box-sizing:border-box;
 border-radius:10px;border:1px solid rgba(255,255,255,.16);
-box-shadow:0 18px 44px rgba(0,0,0,.68),0 0 0 1px rgba(0,0,0,.36);overflow:hidden;
+box-shadow:0 8px 20px rgba(0,0,0,.52),0 2px 6px rgba(0,0,0,.35);overflow:hidden;
 background:radial-gradient(circle at 50% 42%,#0c1221 0%,#06070b 72%)}
 .box{text-align:center;width:100%;max-width:520px}
 .brand{font-size:22px;font-weight:600;letter-spacing:.34em;color:#f8fafc}
@@ -267,6 +267,8 @@ class WindowApi:
                         result["maximized"] = True
 
                 form.Invoke(Action(_toggle_on_ui))
+                if not result["maximized"]:
+                    _enable_dwm_per_pixel_alpha(self._window)
                 return result["maximized"]
             except Exception as exc:
                 _bootlog(f"toggle_maximize ui failed: {exc!r}")
@@ -937,8 +939,84 @@ def _ensure_thickframe(handle: int, timeout: float = 20.0) -> None:
         _bootlog(f"thickframe error: {exc!r}")
 
 
+def _enable_dwm_per_pixel_alpha(window) -> bool:
+    """开启 Chromium/Electron 同款 DWM 逐像素 32 位透明合成（Sheet of Glass）：
+    pywebview 的 transparent=True 只设了 WebView2.DefaultBackgroundColor=Transparent，
+    却把宿主 WinForms Form.BackColor 留成默认 #F0F0F0 浅灰，一拖动/重绘就会露出 14px 白框。
+    把 Form.BackColor 设为 Color.Black（在 DWM 玻璃层中 RGB(0,0,0) 等价于 Alpha=0），
+    配合 DwmExtendFrameIntoClientArea(-1,-1,-1,-1) 与空模糊区域 DwmEnableBlurBehindWindow，
+    即可在 Win10 / Win11 下永久保持真正的逐像素透明抗锯齿与柔和阴影。
+    """
+    if os.name != "nt" or window is None:
+        return False
+    form = getattr(window, "native", None)
+    if form is None:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        import System.Drawing as Drawing
+        from System import Action
+
+        class MARGINS(ctypes.Structure):
+            _fields_ = [
+                ("cxLeftWidth", ctypes.c_int),
+                ("cxRightWidth", ctypes.c_int),
+                ("cyTopHeight", ctypes.c_int),
+                ("cyBottomHeight", ctypes.c_int),
+            ]
+
+        class DWM_BLURBEHIND(ctypes.Structure):
+            _fields_ = [
+                ("dwFlags", wintypes.DWORD),
+                ("fEnable", wintypes.BOOL),
+                ("hRgnBlur", wintypes.HRGN),
+                ("fTransitionOnMaximized", wintypes.BOOL),
+            ]
+
+        gdi32 = ctypes.windll.gdi32
+        dwmapi = ctypes.windll.dwmapi
+        gdi32.CreateRectRgn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        gdi32.CreateRectRgn.restype = wintypes.HRGN
+        gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        dwmapi.DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.POINTER(MARGINS)]
+        dwmapi.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
+        dwmapi.DwmEnableBlurBehindWindow.argtypes = [wintypes.HWND, ctypes.POINTER(DWM_BLURBEHIND)]
+        dwmapi.DwmEnableBlurBehindWindow.restype = ctypes.c_long
+        dwmapi.DwmSetWindowAttribute.argtypes = [
+            wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+
+        def _apply_on_ui() -> None:
+            hwnd = int(form.Handle.ToInt64())
+            if not hwnd:
+                return
+            form.BackColor = Drawing.Color.Black
+            # 关掉 Win11 pywebview 默认写入的 Mica 背景（属性 38 = DWMSBT_NONE=1），防止浅色系统下发白
+            try:
+                none_backdrop = ctypes.c_int(1)
+                dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(none_backdrop), ctypes.sizeof(none_backdrop))
+            except Exception:
+                pass
+            margins = MARGINS(-1, -1, -1, -1)
+            dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+            rgn = gdi32.CreateRectRgn(0, 0, -1, -1)
+            if rgn:
+                bb = DWM_BLURBEHIND(0x00000003, True, rgn, False)
+                dwmapi.DwmEnableBlurBehindWindow(hwnd, ctypes.byref(bb))
+                gdi32.DeleteObject(rgn)
+
+        form.Invoke(Action(_apply_on_ui))
+        return True
+    except Exception as exc:
+        _bootlog(f"dwm per-pixel alpha failed: {exc!r}")
+        return False
+
+
 def _after_start(window) -> None:
     _bootlog("gui started")
+    _enable_dwm_per_pixel_alpha(window)
 
 
 _MUTEX_KEEPALIVE: list = []
@@ -1190,7 +1268,8 @@ def main() -> None:
             return
         _bootlog(f"server ready in {time.time() - started:.1f}s (page switches itself)")
         # 采用与「账号管理器」完全一致的 WebView2 原生全透明抗锯齿渲染（transparent=True, shadow=False）：
-        # 不再注入 WS_THICKFRAME / SetWindowRgn / WM_NCCALCSIZE，彻底根除 WinForms 右底白边与 GDI 圆角锯齿。
+        # 再次巩固 DWM Sheet-of-Glass 逐像素透明，彻底根除拖动/缩放/重绘后的 #F0F0F0 白框。
+        _enable_dwm_per_pixel_alpha(api._window)
         _bootlog(f"polish: transparent GPU frame mode ready, hwnd={api._hwnd()}")
 
     threading.Thread(target=polish_window, name="window-polish", daemon=True).start()
