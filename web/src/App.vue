@@ -607,13 +607,13 @@ onBeforeUnmount(() => {
   background: var(--canvas-bg);
 }
 
-/* 与「账号管理器」完全一致的单层高定抗锯齿外框：10px 圆角 + 1px 细腻描边 + GPU 悬浮柔影 */
+/* 与「账号管理器」完全一致的单层高定抗锯齿外框：10px 圆角 + 1px 细腻描边 + 无截断 GPU 悬浮柔影 */
 .shell.desktop-frame {
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 8px 20px rgba(0, 0, 0, 0.52),
-    0 2px 6px rgba(0, 0, 0, 0.35);
+    0 5px 14px -3px rgba(0, 0, 0, 0.42),
+    0 2px 5px -1px rgba(0, 0, 0, 0.28);
 }
 
 .workspace-card {

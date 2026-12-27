@@ -1,10 +1,17 @@
 {
-  "version": "3.0.4",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.4/ferry-3.0.4.zip",
-  "sha256": "827432b7636d168a48799cc20e2c74a2770215e01ae0940c240c6bdca240a885",
-  "notes": "彻底根除拖动/缩放后出现的 14px 浅灰白框：为宿主 WinForms 窗口启用 Chromium 同款 DWM 逐像素 32 位透明合成（Form.BackColor=Black + DwmExtendFrameIntoClientArea(-1) + 空模糊区 DwmEnableBlurBehindWindow + 关闭 Win11 Mica 干扰），经拖动/缩放/最小化/最大化/还原压测 100% 保持纯净抗锯齿圆角与无截断柔影。",
-  "size": 120284251,
+  "version": "3.0.5",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.5/ferry-3.0.5.zip",
+  "sha256": "645e24b5dcde8208bb30228f7530466188c2bb6e43132fadfc15822d0c85665b",
+  "notes": "精修窗口底部阴影零截断：将透明缓冲外边距扩展至 20px/22px/26px 并收紧柔影高斯半径（0 5px 14px -3px），在纯亮色壁纸下提前 7px 自然衰减至 0% 透明度，彻底消除底部水平阴影截断线。",
+  "size": 120285436,
   "versions": [
+    {
+      "version": "3.0.5",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.5/ferry-3.0.5.zip",
+      "sha256": "645e24b5dcde8208bb30228f7530466188c2bb6e43132fadfc15822d0c85665b",
+      "notes": "精修窗口底部阴影零截断：将透明缓冲外边距扩展至 20px/22px/26px 并收紧柔影高斯半径（0 5px 14px -3px），在纯亮色壁纸下提前 7px 自然衰减至 0% 透明度，彻底消除底部水平阴影截断线。",
+      "size": 120285436
+    },
     {
       "version": "3.0.4",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.4/ferry-3.0.4.zip",

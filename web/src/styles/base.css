@@ -336,7 +336,7 @@ html[data-theme="arc"] .shell.desktop-frame,
 html[data-theme="sequoia"] .shell.desktop-frame,
 html[data-theme="paper"] .shell.desktop-frame {
   border-color: var(--line-strong) !important;
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06) !important;
+  box-shadow: 0 5px 14px -3px rgba(15, 23, 42, 0.22), 0 2px 5px -1px rgba(15, 23, 42, 0.12) !important;
 }
 
 /* 桌面端原生透明窗口（与「账号管理器」同款 GPU 抗锯齿圆角 + 悬浮柔影） */
@@ -345,7 +345,7 @@ html[data-desktop="1"] body {
   background: transparent !important;
 }
 html[data-desktop="1"]:not([data-maximized="1"]) body {
-  padding: 16px;
+  padding: 20px 22px 26px 22px;
 }
 html[data-desktop="1"][data-maximized="1"] body {
   padding: 0;

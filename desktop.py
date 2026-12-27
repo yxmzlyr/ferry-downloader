@@ -48,10 +48,10 @@ if os.environ.get("FERRY_STACK_DUMP") == "1":
 LOADING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{height:100%;width:100%;margin:0;background:transparent!important;color:#f1f5f9;
 overflow:hidden;box-sizing:border-box;font-family:'Segoe UI','Microsoft YaHei',sans-serif}
-body{padding:16px}
+body{padding:20px 22px 26px 22px}
 .stage{height:100%;width:100%;display:grid;place-items:center;padding:24px;box-sizing:border-box;
 border-radius:10px;border:1px solid rgba(255,255,255,.16);
-box-shadow:0 8px 20px rgba(0,0,0,.52),0 2px 6px rgba(0,0,0,.35);overflow:hidden;
+box-shadow:0 5px 14px -3px rgba(0,0,0,.42),0 2px 5px -1px rgba(0,0,0,.28);overflow:hidden;
 background:radial-gradient(circle at 50% 42%,#0c1221 0%,#06070b 72%)}
 .box{text-align:center;width:100%;max-width:520px}
 .brand{font-size:22px;font-weight:600;letter-spacing:.34em;color:#f8fafc}
@@ -1153,8 +1153,8 @@ def main() -> None:
         html=LOADING_HTML.replace("__PORT__", str(port)).replace(
             "__LOG__", str(DATA_DIR / "boot.log").replace("\\", "/")
         ),
-        width=1348,
-        height=884,
+        width=1364,
+        height=906,
         min_size=(980, 660),
         text_select=True,
         frameless=True,
