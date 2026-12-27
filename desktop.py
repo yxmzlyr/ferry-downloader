@@ -46,10 +46,13 @@ if os.environ.get("FERRY_STACK_DUMP") == "1":
         pass
 
 LOADING_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{height:100%;margin:0;background:#04060b;color:#f1f5f9;
-font-family:'Segoe UI','Microsoft YaHei',sans-serif}
-.stage{height:100%;display:grid;place-items:center;padding:24px;box-sizing:border-box;
-background:radial-gradient(circle at 50% 42%,#0c1221 0%,#04060b 68%)}
+html,body{height:100%;width:100%;margin:0;background:transparent!important;color:#f1f5f9;
+overflow:hidden;box-sizing:border-box;font-family:'Segoe UI','Microsoft YaHei',sans-serif}
+body{padding:14px}
+.stage{height:100%;width:100%;display:grid;place-items:center;padding:24px;box-sizing:border-box;
+border-radius:10px;border:1px solid rgba(255,255,255,.16);
+box-shadow:0 18px 44px rgba(0,0,0,.68),0 0 0 1px rgba(0,0,0,.36);overflow:hidden;
+background:radial-gradient(circle at 50% 42%,#0c1221 0%,#06070b 72%)}
 .box{text-align:center;width:100%;max-width:520px}
 .brand{font-size:22px;font-weight:600;letter-spacing:.34em;color:#f8fafc}
 .sub{margin-top:12px;font-size:11px;letter-spacing:.2em;color:#94a3b8}
@@ -126,7 +129,7 @@ function boot() {
   fetch(base + 'api/system/ping', { cache: 'no-store', signal: ctrl.signal })
     .then(function (r) {
       clearTimeout(timer);
-      if (r.ok) { location.replace(base); return; }
+      if (r.ok) { location.replace(base + '?desktop=1'); return; }
       if (r.status === 503) {
         return r.json().then(function (d) {
           showFail(d.title, d.message, d.detail);
@@ -234,19 +237,40 @@ class WindowApi:
             return False
 
     def get_corner_info(self) -> dict:
-        handle = self._hwnd()
-        if not handle or os.name != "nt":
-            return {"mode": "none", "radius": 0, "maximized": False}
-        state = _NC_FRAME_STATE.get(handle) or {}
         zoomed = self.is_maximized()
-        if state.get("dwm_round"):
-            return {"mode": "dwm", "radius": 8, "maximized": zoomed}
-        if state.get("rgn_applied"):
-            return {"mode": "rgn", "radius": _CORNER_RADIUS_DIP, "maximized": zoomed}
-        return {"mode": "none", "radius": 0, "maximized": zoomed}
+        return {"mode": "gpu", "radius": 10, "maximized": zoomed}
 
     def toggle_maximize(self) -> bool:
         _bootlog("api: toggle_maximize")
+        form = getattr(self._window, "native", None)
+        if os.name == "nt" and form is not None:
+            try:
+                import System.Drawing as Drawing
+                import System.Windows.Forms as WinForms
+                from System import Action
+
+                result = {"maximized": False}
+
+                def _toggle_on_ui() -> None:
+                    is_max = form.WindowState == WinForms.FormWindowState.Maximized
+                    if is_max:
+                        form.WindowState = WinForms.FormWindowState.Normal
+                        result["maximized"] = False
+                    else:
+                        sc = WinForms.Screen.FromControl(form)
+                        wa = sc.WorkingArea
+                        bd = sc.Bounds
+                        form.MaximizedBounds = Drawing.Rectangle(
+                            wa.X - bd.X, wa.Y - bd.Y, wa.Width, wa.Height
+                        )
+                        form.WindowState = WinForms.FormWindowState.Maximized
+                        result["maximized"] = True
+
+                form.Invoke(Action(_toggle_on_ui))
+                return result["maximized"]
+            except Exception as exc:
+                _bootlog(f"toggle_maximize ui failed: {exc!r}")
+
         handle = self._hwnd()
         zoomed = False
         if handle:
@@ -258,6 +282,74 @@ class WindowApi:
         else:
             self._window.maximize()
         return not zoomed
+
+    def resize_window(self, edge: str) -> bool:
+        """无 WS_THICKFRAME 的原生 8 向平滑缩放：彻底杜绝 WinForms 右/底白边与 GDI 锯齿。"""
+        if os.name != "nt" or not edge:
+            return False
+        handle = self._hwnd()
+        if not handle or self.is_maximized():
+            return False
+        edge = str(edge).lower()
+        if edge not in ("n", "s", "e", "w", "nw", "ne", "sw", "se"):
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+            user32.SetWindowPos.argtypes = [
+                wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, wintypes.UINT,
+            ]
+
+            dpi = 96
+            if hasattr(user32, "GetDpiForWindow"):
+                user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+                user32.GetDpiForWindow.restype = wintypes.UINT
+                dpi = int(user32.GetDpiForWindow(handle)) or 96
+            min_w = round(980 * dpi / 96)
+            min_h = round(660 * dpi / 96)
+
+            start_rect = wintypes.RECT()
+            start_pt = wintypes.POINT()
+            if not user32.GetWindowRect(handle, ctypes.byref(start_rect)):
+                return False
+            if not user32.GetCursorPos(ctypes.byref(start_pt)):
+                return False
+
+            x0, y0 = start_rect.left, start_rect.top
+            r0, b0 = start_rect.right, start_rect.bottom
+            w0, h0 = r0 - x0, b0 - y0
+
+            cur = wintypes.POINT()
+            last = (x0, y0, w0, h0)
+            while user32.GetAsyncKeyState(0x01) & 0x8000:
+                user32.GetCursorPos(ctypes.byref(cur))
+                dx = cur.x - start_pt.x
+                dy = cur.y - start_pt.y
+                nx, ny, nw, nh = x0, y0, w0, h0
+                if "e" in edge:
+                    nw = max(min_w, w0 + dx)
+                if "s" in edge:
+                    nh = max(min_h, h0 + dy)
+                if "w" in edge:
+                    nw = max(min_w, w0 - dx)
+                    nx = r0 - nw
+                if "n" in edge:
+                    nh = max(min_h, h0 - dy)
+                    ny = b0 - nh
+                nxt = (nx, ny, nw, nh)
+                if nxt != last:
+                    last = nxt
+                    user32.SetWindowPos(handle, None, nx, ny, nw, nh, 0x0014)
+                time.sleep(0.008)
+            return True
+        except Exception as exc:
+            _bootlog(f"resize_window failed: {exc!r}")
+            return False
 
     def drag_window(self) -> bool:
         """Win32 原生拖拽：把后续的移动循环整个交给系统，UI 线程零负担。
@@ -983,12 +1075,13 @@ def main() -> None:
         html=LOADING_HTML.replace("__PORT__", str(port)).replace(
             "__LOG__", str(DATA_DIR / "boot.log").replace("\\", "/")
         ),
-        width=1320,
-        height=860,
+        width=1348,
+        height=884,
         min_size=(980, 660),
-        background_color="#04060b",
         text_select=True,
         frameless=True,
+        transparent=True,
+        shadow=False,
         easy_drag=False,
         js_api=api,
     )
@@ -1096,17 +1189,9 @@ def main() -> None:
             _bootlog(f"startup: server not ready in {time.time() - started:.1f}s")
             return
         _bootlog(f"server ready in {time.time() - started:.1f}s (page switches itself)")
-
-        if os.environ.get("FERRY_NO_HOOKS") == "1":
-            _bootlog("hooks skipped by FERRY_NO_HOOKS")
-            return
-        handle = api._hwnd()
-        _bootlog(f"polish: hwnd={handle}, applying window hooks")
-        _ensure_thickframe(handle, 1.5)
-        _remove_nc_frame(handle)
-        threading.Thread(
-            target=_guard_nc_frame, args=(handle,), name="nc-frame-guard", daemon=True
-        ).start()
+        # 采用与「账号管理器」完全一致的 WebView2 原生全透明抗锯齿渲染（transparent=True, shadow=False）：
+        # 不再注入 WS_THICKFRAME / SetWindowRgn / WM_NCCALCSIZE，彻底根除 WinForms 右底白边与 GDI 圆角锯齿。
+        _bootlog(f"polish: transparent GPU frame mode ready, hwnd={api._hwnd()}")
 
     threading.Thread(target=polish_window, name="window-polish", daemon=True).start()
 

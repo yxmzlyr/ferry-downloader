@@ -93,38 +93,25 @@ function onKey(ev) {
 async function syncWindowChrome() {
   try {
     const api = window.pywebview?.api;
-    if (!api) return;
-    if (api.get_corner_info) {
-      const info = await api.get_corner_info();
-      if (info) {
-        maximized.value = Boolean(info.maximized);
-        document.documentElement.dataset.maximized = info.maximized ? "1" : "0";
-        document.documentElement.dataset.cornerMode = info.mode || "none";
-        document.documentElement.style.setProperty("--win-radius", `${Number(info.radius) || 0}px`);
-        return;
-      }
-    }
-    const isMax = await api.is_maximized?.();
+    if (!api?.is_maximized) return;
+    const isMax = await api.is_maximized();
     if (typeof isMax === "boolean") {
       maximized.value = isMax;
       document.documentElement.dataset.maximized = isMax ? "1" : "0";
+      window.dispatchEvent(new Event("ferry-max-change"));
     }
   } catch {
     /* ignore */
   }
 }
 
-let chromeTimer = null;
+function initNative() {
+  native.value = true;
+  document.documentElement.dataset.desktop = "1";
+  syncWindowChrome();
+}
 
 onMounted(() => {
-  const initNative = () => {
-    native.value = true;
-    document.documentElement.dataset.desktop = "1";
-    syncWindowChrome();
-    // polish_window 会在页面切换后约 1-2 秒内完成 DWM / SetWindowRgn 挂载，再同步一次
-    clearTimeout(chromeTimer);
-    chromeTimer = window.setTimeout(syncWindowChrome, 1800);
-  };
   if (window.pywebview) initNative();
   window.addEventListener("pywebviewready", initNative);
   window.addEventListener("resize", syncWindowChrome);
@@ -133,7 +120,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  clearTimeout(chromeTimer);
+  window.removeEventListener("pywebviewready", initNative);
   window.removeEventListener("resize", syncWindowChrome);
   window.removeEventListener("click", onDocClick);
   window.removeEventListener("keydown", onKey);
@@ -154,7 +141,7 @@ async function invoke(action) {
     else {
       maximized.value = await api.toggle_maximize();
       document.documentElement.dataset.maximized = maximized.value ? "1" : "0";
-      window.setTimeout(syncWindowChrome, 120);
+      window.dispatchEvent(new Event("ferry-max-change"));
     }
   } catch (error) {
     api.debug_log?.(`invoke ${action} failed: ${error?.message || error}`);
@@ -359,8 +346,9 @@ async function invoke(action) {
   align-items: center;
   gap: 8px;
   height: 44px;
-  padding: 0 8px;
-  background: transparent;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--glass);
   user-select: none;
   flex: none;
   position: relative;

@@ -1,10 +1,17 @@
 {
-  "version": "3.0.2",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.2/ferry-3.0.2.zip",
-  "sha256": "88cced6567c21145410218a5e0d1b5fe4e2f65f4fb020f1a6f93970f5c3d3798",
-  "notes": "彻底修复无边框圆角外层黑角瑕疵：补齐 64 位 SetWindowRgn 签名防溢出；Win11 自动补全 WS_CAPTION 真正激活 DWM 硬件抗锯齿圆角与原生暗铂金细边，前端不重复绘内角；Win10 关闭 DWM 矩形外框（DWMNCRP_DISABLED）彻底消除圆角外 1px 黑色直角 L 型残留。",
-  "size": 120278479,
+  "version": "3.0.3",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.3/ferry-3.0.3.zip",
+  "sha256": "c375e9009e978dbb3eab1c5cfed90c6e29ed254566b88154cb255b1330e00601",
+  "notes": "对标「账号管理器」全面重构桌面端圆角边框：启用 WebView2 原生全透明逐像素抗锯齿合成（transparent=True, shadow=False）+ 14px 透明柔影外边距 + 单层一体化 10px 丝滑圆角细边框，彻底移除 WS_THICKFRAME 与 SetWindowRgn，100% 根除右/底白边、圆角锯齿及双层框线，内置无感 8 向边缘平滑缩放与工作区最大化。",
+  "size": 120284203,
   "versions": [
+    {
+      "version": "3.0.3",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.3/ferry-3.0.3.zip",
+      "sha256": "c375e9009e978dbb3eab1c5cfed90c6e29ed254566b88154cb255b1330e00601",
+      "notes": "对标「账号管理器」全面重构桌面端圆角边框：启用 WebView2 原生全透明逐像素抗锯齿合成（transparent=True, shadow=False）+ 14px 透明柔影外边距 + 单层一体化 10px 丝滑圆角细边框，彻底移除 WS_THICKFRAME 与 SetWindowRgn，100% 根除右/底白边、圆角锯齿及双层框线，内置无感 8 向边缘平滑缩放与工作区最大化。",
+      "size": 120284203
+    },
     {
       "version": "3.0.2",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.2/ferry-3.0.2.zip",

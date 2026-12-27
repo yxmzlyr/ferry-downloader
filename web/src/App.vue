@@ -243,18 +243,51 @@ function onKey(event) {
   }
 }
 
+const isDesktop = ref(
+  typeof document !== "undefined" && document.documentElement.dataset.desktop === "1",
+);
+const isMaximized = ref(false);
+
+function syncDesktopFlags() {
+  isDesktop.value = document.documentElement.dataset.desktop === "1" || Boolean(window.pywebview);
+  isMaximized.value = document.documentElement.dataset.maximized === "1";
+}
+
+function startResize(edge) {
+  window.pywebview?.api?.resize_window?.(edge);
+}
+
 onMounted(() => {
+  syncDesktopFlags();
+  window.addEventListener("pywebviewready", syncDesktopFlags);
+  window.addEventListener("resize", syncDesktopFlags);
+  window.addEventListener("ferry-max-change", syncDesktopFlags);
   window.addEventListener("keydown", onKey);
   window.addEventListener("click", closeContext);
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("pywebviewready", syncDesktopFlags);
+  window.removeEventListener("resize", syncDesktopFlags);
+  window.removeEventListener("ferry-max-change", syncDesktopFlags);
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("click", closeContext);
 });
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'desktop-frame': isDesktop && !isMaximized }">
+    <!-- 桌面无边框 8 向平滑缩放热区（不依赖 WS_THICKFRAME，彻底零白边零锯齿） -->
+    <template v-if="isDesktop && !isMaximized">
+      <i class="rz rz-n" @mousedown.left.prevent="startResize('n')" />
+      <i class="rz rz-s" @mousedown.left.prevent="startResize('s')" />
+      <i class="rz rz-e" @mousedown.left.prevent="startResize('e')" />
+      <i class="rz rz-w" @mousedown.left.prevent="startResize('w')" />
+      <i class="rz rz-nw" @mousedown.left.prevent="startResize('nw')" />
+      <i class="rz rz-ne" @mousedown.left.prevent="startResize('ne')" />
+      <i class="rz rz-sw" @mousedown.left.prevent="startResize('sw')" />
+      <i class="rz rz-se" @mousedown.left.prevent="startResize('se')" />
+    </template>
+
     <TitleBar
       :theme="theme"
       :connected="connected"
@@ -565,20 +598,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .shell {
+  position: relative;
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  padding: 0 10px 10px;
-  gap: 6px;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
-  background: var(--frame-bg);
+  background: var(--canvas-bg);
 }
-/* 仅在 Win10 GDI 圆角裁剪模式 (rgn) 下绘制与 SetWindowRgn 1:1 对齐的 14px 细边框；
-   Win11 (dwm) 由系统 DWM 原生硬件抗锯齿圆角与 DWMWA_BORDER_COLOR 接管，绝不画双层角！ */
-:global(html[data-corner-mode="rgn"]:not([data-maximized="1"])) .shell {
-  border-radius: var(--win-radius, 14px);
-  border: 1px solid var(--line-strong);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1) inset;
+
+/* 与「账号管理器」完全一致的单层高定抗锯齿外框：10px 圆角 + 1px 细腻描边 + GPU 悬浮柔影 */
+.shell.desktop-frame {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(0, 0, 0, 0.36);
 }
 
 .workspace-card {
@@ -587,12 +622,23 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
-  border: 1px solid var(--canvas-border);
-  background: var(--canvas-bg);
-  box-shadow: var(--canvas-shadow);
+  background: transparent;
   overflow: hidden;
 }
+
+/* 8 向无感缩放热区 */
+.rz {
+  position: absolute;
+  z-index: 90;
+}
+.rz-n { top: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.rz-s { bottom: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.rz-w { left: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.rz-e { right: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.rz-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; z-index: 91; }
+.rz-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; z-index: 91; }
+.rz-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; z-index: 91; }
+.rz-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; z-index: 91; }
 
 /* 顶部胶囊导航条 */
 .arc-topbar {
