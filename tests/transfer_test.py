@@ -13,6 +13,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
 from app.core.errors import DownloadError
+from app.core.hls_task import HlsTask
 from app.core.http_task import HttpTask
 from app.core.probe import probe_url
 from app.core.segment import Segment
@@ -131,6 +132,51 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         await pause
         self.assertEqual(task.status, "paused")
         self.assertEqual(task.downloaded, CHUNK)
+
+    async def test_parallel_merges_do_not_share_partial_or_final_file(self):
+        sentinel = self.root / "result.bin.part"
+        sentinel.write_bytes(b"user data")
+        tasks = []
+        for index, payload in enumerate((b"one", b"two")):
+            def reply(request, body=payload):
+                return httpx.Response(206, headers={"Content-Range": "bytes 0-2/3"}, content=body)
+
+            task = self.task(reply, 3)
+            task.workspace = self.root / f"workspace-{index}"
+            tasks.append(task)
+            task.start()
+        await asyncio.gather(*(task.run_to_end() for task in tasks))
+        self.assertEqual(sentinel.read_bytes(), b"user data")
+        self.assertEqual([t.status for t in tasks], ["done", "done"])
+        self.assertEqual({t.final_path.read_bytes() for t in tasks}, {b"one", b"two"})
+        self.assertEqual({t.filename for t in tasks}, {"result.bin", "result (1).bin"})
+
+    async def test_hls_preserves_an_existing_partial(self):
+        def reply(request):
+            if request.url.path.endswith(".m3u8"):
+                return httpx.Response(200, text="#EXTM3U\n#EXTINF:1,\nclip.ts\n#EXT-X-ENDLIST\n")
+            return httpx.Response(200, content=b"media")
+
+        sentinel = self.root / "clip.ts.part"
+        sentinel.write_bytes(b"other")
+        task = HlsTask(
+            {"id": "hls", "url": URL + ".m3u8", "filename": "clip.ts", "directory": str(self.root)},
+            repo=Mock(), settings={}, global_limiter=RateLimiter(), client=self.client(reply),
+        )
+        task.workspace = self.root / "hls-work"
+        task.start()
+        await task.run_to_end()
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(task.final_path.read_bytes(), b"media")
+        self.assertEqual(sentinel.read_bytes(), b"other")
+
+    async def test_single_stream_does_not_accept_truncated_file(self):
+        task = self.task(lambda _: httpx.Response(200, content=b"abc"), 5)
+        task.ranges = False
+        task.start()
+        await task.run_to_end()
+        self.assertEqual(task.status, "error")
+        self.assertFalse((self.root / task.filename).exists())
 
 
 if __name__ == "__main__":

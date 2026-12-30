@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -170,16 +169,27 @@ class HttpTask(BaseTask):
 
     # ---------------------------------------------------------------- 合并与校验
     async def _merge(self) -> None:
+        with mf.merge_path(self.directory) as temp:
+            await self._assemble(temp)
+            target = mf.publish_file(temp, self.filename)
+        self.final_path = target
+        self.directory = target.parent
+        self.filename = target.name
+        remove_dir(self.workspace)
+        self._downloaded = self.total
+        self.mark_done()
+        open_when_done(self._settings, self.directory)
+
+    async def _assemble(self, temp: Path) -> None:
         assert self._manifest is not None
-        target = mf.unique_path(self.directory, self.filename)
-        temp = target.with_name(target.name + ".part")
         hasher = _hasher(self.checksum_type)
         merged = 0
 
         def progress(size: int) -> None:
             nonlocal merged
+            if self.stop.is_set():
+                raise Stopped
             merged += size
-            self._downloaded = merged
 
         with open(temp, "wb") as sink:
             for segment in self._manifest.segments:
@@ -195,6 +205,8 @@ class HttpTask(BaseTask):
                     )
                 await copy_into(part, sink, hasher, progress)
 
+        if self.stop.is_set():
+            raise Stopped
         if merged != self.total:
             if self.total > 0:
                 raise DownloadError(
@@ -203,19 +215,8 @@ class HttpTask(BaseTask):
             # 单流任务可能没有 Content-Length，以实际合并结果为准
             self.total = merged
         if hasher is not None and self.checksum and hasher.hexdigest().lower() != self.checksum.lower():
-            bad = target.with_suffix(target.suffix + ".corrupt")
-            os.replace(temp, bad)
+            bad = mf.publish_file(temp, self.filename + ".corrupt")
             raise DownloadError(f"校验不通过（{self.checksum_type}），文件已保存为 {bad.name}")
-
-        os.replace(temp, target)
-        self.final_path = target
-        self.directory = target.parent
-        self.filename = target.name
-        remove_dir(self.workspace)
-
-        self._downloaded = self.total or merged
-        self.mark_done()
-        open_when_done(self._settings, self.directory)
 
     # ---------------------------------------------------------------- 工具
     def _headers(self) -> dict[str, str]:

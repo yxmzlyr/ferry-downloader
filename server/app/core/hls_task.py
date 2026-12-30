@@ -178,29 +178,33 @@ class HlsTask(BaseTask):
         return response.content
 
     async def _merge(self) -> None:
+        with mf.merge_path(self.directory) as temp:
+            await self._assemble(temp)
+            target = mf.publish_file(temp, self.filename)
+        self.final_path = target
+        self.directory = target.parent
+        self.filename = target.name
+        self._downloaded = self.total
+        remove_dir(self.workspace)
+        self.mark_done()
+        open_when_done(self._settings, self.directory)
+
+    async def _assemble(self, temp: Path) -> None:
         assert self._playlist is not None
-        target = mf.unique_path(self.directory, self.filename)
-        temp = target.with_name(target.name + ".part")
         with open(temp, "wb") as sink:
             if self._playlist.init_uri:
                 init = await self._keyed_bytes(self._playlist.init_uri)
                 if init:
                     sink.write(init)
             for segment in self._playlist.segments:
+                await asyncio.sleep(0)
+                if self.stop.is_set():
+                    raise Stopped
                 part = self._part_path(segment.index)
                 if not part.exists():
                     raise DownloadError(f"缺少第 {segment.index + 1} 片，请重新下载")
                 with open(part, "rb") as source:
                     shutil.copyfileobj(source, sink, 1024 * 1024)
-        os.replace(temp, target)
-        self.final_path = target
-        self.directory = target.parent
-        self.filename = target.name
-        self.total = self.total or len(self._playlist.segments)
-        self._downloaded = self.total
-        remove_dir(self.workspace)
-        self.mark_done()
-        open_when_done(self._settings, self.directory)
 
     async def _keyed_bytes(self, uri: str) -> bytes:
         """EXT-X-MAP 的初始化段也可能被加密，按分片同等规则处理。"""

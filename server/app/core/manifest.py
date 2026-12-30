@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from itertools import count
 from pathlib import Path
 from .fsutil import remove_dir
 
@@ -63,15 +67,31 @@ def reset_workspace(workspace: Path) -> None:
     workspace.mkdir(parents=True, exist_ok=True)
 
 
-def unique_path(directory: Path, filename: str) -> Path:
-    """同名文件自动加序号，绝不覆盖已有文件。"""
-    candidate = directory / filename
-    if not candidate.exists():
-        return candidate
-    stem = candidate.stem
-    suffix = candidate.suffix
-    for index in range(1, 1000):
-        alternative = directory / f"{stem} ({index}){suffix}"
-        if not alternative.exists():
-            return alternative
-    return directory / f"{stem}-{os.getpid()}{suffix}"
+@contextmanager
+def merge_path(directory: Path) -> Iterator[Path]:
+    """每个任务独占一个临时文件，合并失败时只清理自己的文件。"""
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".ferry-", suffix=".part", delete=False) as f:
+        temp = Path(f.name)
+    try:
+        yield temp
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def publish_file(temp: Path, filename: str) -> Path:
+    """在合并完成后抢占成品名，同名任务和已有文件均不覆盖。"""
+    if not filename or Path(filename).name != filename or filename in (".", ".."):
+        raise ValueError("无效的成品文件名")
+    base = temp.with_name(filename)
+    for index in count():
+        target = base if not index else base.with_name(f"{base.stem} ({index}){base.suffix}")
+        if target.exists():
+            continue
+        try:
+            if os.name == "nt":
+                temp.rename(target)  # Windows 禁止覆盖已存在的目标。
+            else:
+                os.link(temp, target)  # 同目录硬链接，临时名由 merge_path 清理。
+            return target
+        except FileExistsError:
+            continue
