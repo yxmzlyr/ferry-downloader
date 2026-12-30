@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import socket
 import urllib.request
+from urllib.parse import urlsplit
 
 
 _LOCAL_PROXY_CANDIDATES: tuple[tuple[int, str], ...] = (
@@ -15,6 +16,22 @@ _LOCAL_PROXY_CANDIDATES: tuple[tuple[int, str], ...] = (
     (1080, "socks5"),
     (1081, "socks5"),
 )
+
+
+def normalize_proxy(value: str | None) -> str:
+    """启动恢复和热切换使用相同的代理校验，不在异常中暴露凭据。"""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if not raw.lower().startswith(("http://", "https://", "socks5://", "socks5h://")):
+        raise ValueError("代理地址需以 http://、https://、socks5:// 或 socks5h:// 开头")
+    try:
+        proxy = urlsplit(raw)
+        if not proxy.hostname or any(c.isspace() for c in proxy.hostname) or proxy.port == 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError("代理主机或端口无效") from None
+    return raw
 
 
 def detect_local_proxy() -> dict[str, str | None]:

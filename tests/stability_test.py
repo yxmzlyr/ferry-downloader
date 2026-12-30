@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
@@ -97,6 +100,48 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
         await engine.start()
         self.assertEqual(engine.snapshot()["tasks"], [])
         self.assertEqual(len(self.tasks.list()), 2)
+
+    async def test_bad_saved_proxy_blocks_requests_until_settings_are_repaired(self):
+        self.saved("proxy", json.dumps("http://name:secret@proxy.invalid:bad"))
+        task = self.record("paused")
+        engine = self.engine()
+        await engine.start()
+        self.assertFalse(engine.diagnostics()["http_client_ready"])
+        self.assertNotIn("secret", json.dumps(engine.diagnostics()))
+        with self.assertRaises(httpx.ProxyError) as error:
+            await engine.client.get("https://example.invalid/foo")
+        self.assertNotIn("secret", str(error.exception))
+        blocked = engine.client
+        await engine.update_settings({"connections": 7})
+        self.assertIs(engine.client, blocked)
+        await engine.update_settings({"proxy": ""})
+        self.assertTrue(engine.diagnostics()["http_client_ready"])
+        self.assertIsNot(engine.client, blocked)
+        self.assertIs(engine.get(task["id"])._client, engine.client)
+        self.assertEqual(SettingsRepo(self.db).get("proxy"), "")
+
+    async def test_corrupt_proxy_value_needs_explicit_repair(self):
+        self.saved("proxy", "[]")
+        engine = self.engine()
+        await engine.start()
+        with self.assertRaises(httpx.ProxyError):
+            await engine.client.get("https://example.invalid/foo")
+        await engine.update_settings({"proxy": ""})
+        self.assertTrue(engine.diagnostics()["http_client_ready"])
+        self.assertNotIn("proxy", SettingsRepo(self.db).invalid_keys)
+
+    async def test_missing_ca_bundle_can_be_repaired_without_restart(self):
+        engine = self.engine()
+        with patch.dict(os.environ, SSL_CERT_FILE=str(self.root / "missing.pem")):
+            await engine.start()
+            self.assertFalse(engine.diagnostics()["http_client_ready"])
+            with self.assertRaises(httpx.ProxyError):
+                await engine.client.get("https://example.invalid/foo")
+            with self.assertRaises(ValueError):
+                await engine.update_settings({"proxy": "http://example.invalid:8080"})
+            self.assertEqual(engine.settings()["proxy"], "")
+        self.assertTrue(await engine.reload_client_if_needed())
+        self.assertTrue(engine.diagnostics()["http_client_ready"])
 
     async def test_bad_subscription_rebuilds_baseline_without_replaying_history(self):
         for name in ("good", "bad"):

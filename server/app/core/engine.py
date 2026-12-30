@@ -19,6 +19,7 @@ from .feed import fetch_feed, match_keywords
 from .fsutil import remove_dir
 from .hls_task import HlsTask
 from .http_task import HttpTask
+from .net import normalize_proxy
 from .probe import build_headers, is_direct_cn_host
 from .throttle import RateLimiter
 from . import updater
@@ -30,6 +31,14 @@ from .video_task import VideoTask
 MAX_TASKS_IN_SNAPSHOT = 512  # 单帧最多推送的任务数，避免前端被超大列表拖慢
 MAX_ITEMS_PER_CHECK = 5
 MAX_SEEN_ITEMS = 2000  # 每个订阅保留的已见条目上限
+CLIENT_CONFIG_ERRORS = (ValueError, httpx.InvalidURL, ImportError, OSError)
+
+
+class _UnavailableTransport(httpx.AsyncBaseTransport):
+    """配置异常时允许进入设置页，禁止共享连接池静默改走直连。"""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        raise httpx.ProxyError("网络配置不可用，请检查代理和系统证书路径后重新保存代理设置", request=request)
 
 
 class Engine:
@@ -49,6 +58,7 @@ class Engine:
         self._client: httpx.AsyncClient | None = None
         self._direct_client: httpx.AsyncClient | None = None
         self._current_proxy: str | None = None
+        self._http_ready = False
         self._closing_clients: set[asyncio.Task] = set()
         self._scheduler: asyncio.Task | None = None
         self._ticker: asyncio.Task | None = None
@@ -86,7 +96,15 @@ class Engine:
         self._stopping = False
         proxy = str(self._settings_repo.get("proxy") or "").strip() or None
         self._current_proxy = proxy
-        self._client = self._new_client(proxy, trust_env=True)
+        try:
+            if "proxy" in self._settings_repo.invalid_keys:
+                raise ValueError("代理配置损坏")
+            self._client = self._new_client(normalize_proxy(proxy) or None)
+            self._http_ready = True
+        except CLIENT_CONFIG_ERRORS as exc:
+            self._record_error("http-client-init", exc)
+            self._http_ready = False
+            self._client = httpx.AsyncClient(transport=_UnavailableTransport(), trust_env=False)
         self._direct_client = self._new_client(None, trust_env=False)
         self._repo.reset_stale()
         for record in self._repo.list():
@@ -199,6 +217,7 @@ class Engine:
             "max_concurrent_tasks": int(self._settings_repo.get("max_concurrent_tasks") or 1),
             "background_loops": loops,
             "invalid_settings": sorted(self._settings_repo.invalid_keys),
+            "http_client_ready": self._http_ready,
             "recent_errors": list(self._recent_errors),
         }
 
@@ -328,18 +347,25 @@ class Engine:
     async def reload_client_if_needed(self) -> bool:
         """代理设置变更时热重建共享 HTTP 客户端，无需重启应用。"""
         previous = self._client
-        await self.update_settings({})
+        if "proxy" in self._settings_repo.invalid_keys:
+            return False
+        await self.update_settings({"proxy": self._settings_repo.get("proxy")})
         return self._client is not previous
 
     async def update_settings(self, changes: dict[str, Any]) -> dict[str, Any]:
         """先构建候选连接池，整批设置落库成功后再切换运行配置。"""
-        new_proxy = str(changes.get("proxy", self._settings_repo.get("proxy")) or "").strip() or None
+        new_proxy = self._current_proxy
+        if "proxy" in changes:
+            new_proxy = normalize_proxy(changes["proxy"]) or None
+            changes = {**changes, "proxy": new_proxy or ""}
         candidate = None
-        if self._client is not None and new_proxy != self._current_proxy:
+        if self._client is not None and "proxy" in changes and (
+            new_proxy != self._current_proxy or not self._http_ready
+        ):
             try:
                 candidate = self._new_client(new_proxy)
-            except (ValueError, httpx.InvalidURL, ImportError) as exc:
-                raise ValueError("代理配置无效，请检查协议、主机和端口") from exc
+            except CLIENT_CONFIG_ERRORS as exc:
+                raise ValueError("网络配置无效，请检查代理地址、代理组件和系统证书路径") from exc
         try:
             self._settings_repo.patch(changes)
         except Exception:
@@ -354,6 +380,7 @@ class Engine:
         old_client = self._client
         assert old_client is not None
         self._client = new_client
+        self._http_ready = True
         self._current_proxy = new_proxy
         for task in self._tasks.values():
             task._client = self.client_for(task.url)  # noqa: SLF001
