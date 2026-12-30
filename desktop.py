@@ -29,7 +29,7 @@ for _stream_name in ("stdout", "stderr"):
 
 import uvicorn  # noqa: E402
 
-from app.config import APP_NAME, DATA_DIR, FROZEN  # noqa: E402
+from app.config import APP_NAME, DATA_DIR, FROZEN, prepare_directory  # noqa: E402
 
 PREFERRED_PORT = 8899
 
@@ -147,7 +147,9 @@ boot();
 def free_port(preferred: int = PREFERRED_PORT) -> int:
     for port in (preferred, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # Windows 的 SO_REUSEADDR 可能允许绑定另一个进程正在监听的端口。
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             try:
                 sock.bind(("127.0.0.1", port))
                 return sock.getsockname()[1]
@@ -157,10 +159,11 @@ def free_port(preferred: int = PREFERRED_PORT) -> int:
 
 
 def wait_ready(url: str, timeout: float = 30.0) -> bool:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(f"{url}api/system/overview", timeout=1) as response:
+            with opener.open(f"{url}api/system/ping", timeout=1) as response:
                 if response.status == 200:
                     return True
         except (urllib.error.URLError, OSError):
@@ -1131,16 +1134,25 @@ def _activate_existing() -> bool:
         return False
 
 
+def _prepare_webview_cache() -> None:
+    if os.environ.get("WEBVIEW2_USER_DATA_FOLDER"):
+        return
+    cache = DATA_DIR / "webview缓存"
+    try:
+        prepare_directory(cache)
+    except (OSError, ValueError) as exc:
+        _bootlog(f"WebView2 cache unavailable, using runtime default: {type(exc).__name__}")
+        return
+    os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(cache)
+
+
 def main() -> None:
     if _activate_existing():
         return
 
     import webview
 
-    # WebView2 浏览器缓存默认写 C 盘，重定向到数据目录
-    cache = DATA_DIR / "webview缓存"
-    cache.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("WEBVIEW2_USER_DATA_FOLDER", str(cache))
+    _prepare_webview_cache()
 
     # 端口先定下来，直接写进加载页：页面自己轮询服务并跳转，
     # 启动路径上不再有任何 Control.Invoke 式的同步调用（那是卡死的根）。

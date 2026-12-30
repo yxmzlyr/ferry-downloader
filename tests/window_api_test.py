@@ -12,16 +12,52 @@ from __future__ import annotations
 
 import inspect
 import os
+import socket
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
-os.environ.setdefault("FERRY_DATA_DIR", str(Path(r"D:\多程下载器\tests\_unit_data")))
+ROOT = Path(__file__).resolve().parents[1]
+os.environ.setdefault("FERRY_DATA_DIR", str(ROOT / "tests" / "_unit_data"))
 os.environ.setdefault("FERRY_TEST_MODE", "1")
-sys.path.insert(0, r"D:\多程下载器\server")
-sys.path.insert(0, r"D:\多程下载器")
+sys.path[:0] = [str(ROOT / "server"), str(ROOT)]
 
+import desktop  # noqa: E402
 from desktop import WindowApi  # noqa: E402
+
+
+class DesktopStartupTests(unittest.TestCase):
+    def test_occupied_port_is_not_reused(self):
+        with socket.socket() as occupied:
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen()
+            port = occupied.getsockname()[1]
+            self.assertNotEqual(desktop.free_port(port), port)
+
+    def test_readiness_uses_local_ping_without_system_proxy(self):
+        response = MagicMock()
+        response.__enter__.return_value.status = 200
+        with patch("urllib.request._opener", None), \
+                patch("urllib.request.getproxies", side_effect=AssertionError("proxy lookup")), \
+                patch("urllib.request.OpenerDirector.open", return_value=response) as opened:
+            self.assertTrue(desktop.wait_ready("http://127.0.0.1:8899/", timeout=0.5))
+            self.assertEqual(opened.call_args.args[0], "http://127.0.0.1:8899/api/system/ping")
+
+    def test_cache_collision_does_not_abort_before_server_start(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, "DATA_DIR", Path(tmp)), \
+                patch.dict(os.environ):
+            os.environ.pop("WEBVIEW2_USER_DATA_FOLDER", None)
+            occupied = Path(tmp) / "webview缓存"
+            occupied.write_bytes(b"unchanged")
+            desktop._prepare_webview_cache()
+            self.assertNotIn("WEBVIEW2_USER_DATA_FOLDER", os.environ)
+            self.assertEqual(occupied.read_bytes(), b"unchanged")
+            os.environ["WEBVIEW2_USER_DATA_FOLDER"] = tmp
+            desktop._prepare_webview_cache()
+            self.assertEqual(os.environ["WEBVIEW2_USER_DATA_FOLDER"], tmp)
 
 
 class WindowApiExposureTests(unittest.TestCase):
