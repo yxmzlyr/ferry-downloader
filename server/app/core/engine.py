@@ -48,6 +48,7 @@ class Engine:
         self._client: httpx.AsyncClient | None = None
         self._direct_client: httpx.AsyncClient | None = None
         self._current_proxy: str | None = None
+        self._closing_clients: set[asyncio.Task] = set()
         self._scheduler: asyncio.Task | None = None
         self._ticker: asyncio.Task | None = None
         self._feeds: asyncio.Task | None = None
@@ -128,6 +129,8 @@ class Engine:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
         self._torrent.shutdown()
+        if self._closing_clients:
+            await asyncio.gather(*self._closing_clients, return_exceptions=True)
         if self._client:
             await self._client.aclose()
         if self._direct_client:
@@ -315,13 +318,32 @@ class Engine:
 
     async def reload_client_if_needed(self) -> bool:
         """代理设置变更时热重建共享 HTTP 客户端，无需重启应用。"""
-        if self._client is None:
-            return False
-        new_proxy = str(self._settings_repo.get("proxy") or "").strip() or None
-        if new_proxy == self._current_proxy:
-            return False
+        previous = self._client
+        await self.update_settings({})
+        return self._client is not previous
+
+    async def update_settings(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """先构建候选连接池，整批设置落库成功后再切换运行配置。"""
+        new_proxy = str(changes.get("proxy", self._settings_repo.get("proxy")) or "").strip() or None
+        candidate = None
+        if self._client is not None and new_proxy != self._current_proxy:
+            try:
+                candidate = self._new_client(new_proxy)
+            except (ValueError, httpx.InvalidURL, ImportError) as exc:
+                raise ValueError("代理配置无效，请检查协议、主机和端口") from exc
+        try:
+            self._settings_repo.patch(changes)
+        except Exception:
+            if candidate is not None:
+                await candidate.aclose()
+            raise
+        if candidate is not None:
+            self._replace_client(candidate, new_proxy)
+        return self.apply_settings()
+
+    def _replace_client(self, new_client: httpx.AsyncClient, new_proxy: str | None) -> None:
         old_client = self._client
-        new_client = self._new_client(new_proxy)
+        assert old_client is not None
         self._client = new_client
         self._current_proxy = new_proxy
         for task in self._tasks.values():
@@ -336,8 +358,9 @@ class Engine:
             except Exception as exc:
                 self._record_error("old-http-client", exc)
 
-        asyncio.create_task(_close_later(old_client), name="close-old-http-client")
-        return True
+        closing = asyncio.create_task(_close_later(old_client), name="close-old-http-client")
+        self._closing_clients.add(closing)
+        closing.add_done_callback(self._closing_clients.discard)
 
     # ---------------------------------------------------------------- 调度
     async def _schedule_loop(self) -> None:

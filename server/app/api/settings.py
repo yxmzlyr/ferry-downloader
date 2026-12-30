@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -45,15 +46,15 @@ async def patch_settings(request: Request, payload: SettingsPatch) -> dict:
                 status_code=400,
                 detail="代理地址需以 http://、https://、socks5:// 或 socks5h:// 开头",
             )
+        if raw_proxy:
+            try:
+                proxy = urlsplit(raw_proxy)
+                if not proxy.hostname or any(c.isspace() for c in proxy.hostname) or proxy.port == 0:
+                    raise ValueError
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="代理主机或端口无效") from exc
         changes["proxy"] = raw_proxy
-    prev_proxy = engine.settings().get("proxy", "")
-    engine.settings_repo.patch(changes)
-    updated = engine.apply_settings()
     try:
-        await engine.reload_client_if_needed()
-    except Exception as exc:
-        if "proxy" in changes:
-            engine.settings_repo.patch({"proxy": prev_proxy})
-            engine.apply_settings()
-        raise HTTPException(status_code=400, detail=f"代理配置无效：{exc}") from exc
-    return updated
+        return await engine.update_settings(changes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

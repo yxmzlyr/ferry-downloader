@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
+from fastapi import HTTPException
+
+from app.api.settings import patch_settings
 from app.core.base_task import BaseTask
 from app.core.engine import Engine
+from app.models import SettingsPatch
 from app.store.db import Database
 from app.store.repo import SettingsRepo, SubscriptionRepo, TaskRepo
 
@@ -22,6 +28,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         db = Database(self.root / "queue.db")
+        self.db = db
         self.addCleanup(db.close)
         self.settings = SettingsRepo(db)
         self.settings.patch({"max_concurrent_tasks": 1, "auto_start": True, "update_source": ""})
@@ -129,6 +136,29 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.diagnostics()["recent_errors"][-1]["component"], "progress-save")
         self.engine._persist_progress()
         self.assertEqual(self.engine.repo.get(first.id)["downloaded"], 10)
+
+    async def test_bad_proxy_keeps_previous_settings_and_pool(self):
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=self.engine)))
+        previous, client = self.settings.all(), self.engine.client
+        changes = SettingsPatch(proxy="http://proxy.invalid:8080", global_speed_limit=123)
+        with patch.object(self.engine, "_new_client", side_effect=ValueError("invalid proxy")):
+            with self.assertRaises(HTTPException) as raised:
+                await patch_settings(request, changes)
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(self.settings.all(), previous)
+        self.assertEqual(SettingsRepo(self.db).all(), previous)
+        self.assertIs(self.engine.client, client)
+
+    async def test_settings_second_write_failure_rolls_back_db_and_cache(self):
+        previous = self.settings.all()
+        self.db.execute(
+            "CREATE TRIGGER reject_connections BEFORE INSERT ON settings WHEN NEW.key = 'connections' "
+            "BEGIN SELECT RAISE(ROLLBACK, 'simulated write failure'); END"
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.settings.patch({"global_speed_limit": 123, "connections": 17})
+        self.assertEqual(SettingsRepo(self.db).all(), previous)
+        self.assertEqual(self.settings.all(), previous)
 
 
 if __name__ == "__main__":

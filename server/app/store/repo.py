@@ -216,6 +216,7 @@ class SettingsRepo:
         return self._cache.get(key, DEFAULT_SETTINGS.get(key))
 
     def patch(self, changes: dict[str, Any]) -> dict[str, Any]:
+        pending: dict[str, Any] = {}
         for key, value in changes.items():
             if value is None or key not in DEFAULT_SETTINGS:
                 continue
@@ -225,10 +226,15 @@ class SettingsRepo:
                 value = max(1, value)
             if key == "connections":
                 value = min(32, max(1, value))
-            self._cache[key] = value
-            self._db.execute(
-                "INSERT INTO settings (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, json.dumps(value, ensure_ascii=False)),
-            )
+            if self._cache.get(key) != value:
+                pending[key] = value
+        if pending:
+            with self._db.transaction():
+                for key, value in pending.items():
+                    self._db.execute(
+                        "INSERT INTO settings (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (key, json.dumps(value, ensure_ascii=False)),
+                    )
+            self._cache.update(pending)
         return self.all()
