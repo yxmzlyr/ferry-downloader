@@ -34,6 +34,8 @@ class BaseTask:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.id: str = record["id"]
+        if not self.id or self.id in (".", "..") or Path(self.id).name != self.id:
+            raise ValueError("任务标识无效")
         self.url: str = record["url"]
         self.mirrors: list[str] = list(record.get("mirrors") or [])
         self.filename: str = record["filename"]

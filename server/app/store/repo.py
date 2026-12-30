@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import uuid
 from typing import Any
 
+from pydantic import TypeAdapter
+
 from ..config import DEFAULT_SETTINGS, LEGACY_UPDATE_HOSTS
+from ..models import SettingsPatch, SubscriptionCreate, SubscriptionPatch
 from .db import Database
 
 TASK_FIELDS = (
@@ -14,15 +18,19 @@ TASK_FIELDS = (
     "connections", "headers", "checksum_type", "checksum", "etag", "last_modified",
     "content_type", "ranges", "kind", "meta", "error", "created_at", "updated_at", "finished_at",
 )
-JSON_FIELDS = ("mirrors", "headers", "meta")
+_STRINGS = TypeAdapter(list[str])
+_FIELD_ADAPTERS = {
+    "mirrors": _STRINGS,
+    "headers": TypeAdapter(dict[str, str]),
+    "meta": TypeAdapter(dict[str, Any]),
+}
 
 
 def _decode(row: dict[str, Any]) -> dict[str, Any]:
-    for field in JSON_FIELDS:
-        raw = row.get(field)
+    for field, adapter in _FIELD_ADAPTERS.items():
         try:
-            row[field] = json.loads(raw) if raw else ([] if field == "mirrors" else {})
-        except json.JSONDecodeError:
+            row[field] = adapter.validate_json(row.get(field), strict=True)
+        except (TypeError, ValueError):
             row[field] = [] if field == "mirrors" else {}
     return row
 
@@ -80,7 +88,7 @@ class TaskRepo:
         for key, value in fields.items():
             if key not in allowed:
                 continue
-            patch[key] = json.dumps(value, ensure_ascii=False) if key in JSON_FIELDS else value
+            patch[key] = json.dumps(value, ensure_ascii=False) if key in _FIELD_ADAPTERS else value
         if not patch:
             return
         patch["updated_at"] = time.time()
@@ -111,10 +119,20 @@ class SubscriptionRepo:
     @staticmethod
     def _decode(row: dict[str, Any]) -> dict[str, Any]:
         try:
-            row["seen"] = json.loads(row.get("seen") or "[]")
-        except json.JSONDecodeError:
+            row["seen"] = _STRINGS.validate_json(row.get("seen"), strict=True)
+        except (TypeError, ValueError):
+            # 已见记录损坏时只重建基线，不能把历史条目当作新任务。
             row["seen"] = []
-        row["enabled"] = bool(row.get("enabled"))
+            row["last_check"] = None
+        last = row.get("last_check")
+        if not isinstance(last, (int, float)) or not math.isfinite(last) or last < 0:
+            row["last_check"] = None
+        try:
+            interval = SubscriptionPatch(interval_min=row.get("interval_min")).interval_min
+        except ValueError:
+            interval = None
+        row["interval_min"] = interval or SubscriptionCreate.model_fields["interval_min"].default
+        row["enabled"] = row.get("enabled") == 1
         return row
 
     def list(self) -> list[dict[str, Any]]:
@@ -185,6 +203,7 @@ class SubscriptionRepo:
 class SettingsRepo:
     def __init__(self, db: Database) -> None:
         self._db = db
+        self.invalid_keys: set[str] = set()
         self._cache: dict[str, Any] = self._load()
 
     def _load(self) -> dict[str, Any]:
@@ -194,8 +213,14 @@ class SettingsRepo:
             if key not in values:
                 continue
             try:
-                values[key] = json.loads(row["value"])
-            except json.JSONDecodeError:
+                raw = json.loads(row["value"])
+                if raw is None:
+                    raise ValueError("设置值为空")
+                checked = SettingsPatch.model_validate({key: raw}, strict=True)
+                values[key] = getattr(checked, key)
+            except (TypeError, ValueError, RecursionError):
+                # 保留原始数据库值，用户主动保存该字段时再修复。
+                self.invalid_keys.add(key)
                 continue
         # 旧版默认 WorkBuddy 更新源自动平滑迁移到新的 GitHub 更新源
         src = str(values.get("update_source") or "")
@@ -226,7 +251,7 @@ class SettingsRepo:
                 value = max(1, value)
             if key == "connections":
                 value = min(32, max(1, value))
-            if self._cache.get(key) != value:
+            if self._cache.get(key) != value or key in self.invalid_keys:
                 pending[key] = value
         if pending:
             with self._db.transaction():
@@ -237,4 +262,5 @@ class SettingsRepo:
                         (key, json.dumps(value, ensure_ascii=False)),
                     )
             self._cache.update(pending)
+            self.invalid_keys.difference_update(pending)
         return self.all()

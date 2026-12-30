@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections import OrderedDict, deque
 from pathlib import Path
@@ -89,7 +90,14 @@ class Engine:
         self._direct_client = self._new_client(None, trust_env=False)
         self._repo.reset_stale()
         for record in self._repo.list():
-            self._tasks[record["id"]] = self._build(record)
+            try:
+                task = self._build(record)
+                if not math.isfinite(task.created_at):
+                    raise ValueError("任务时间无效")
+            except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+                self._record_error("task-restore", exc)
+                continue
+            self._tasks[task.id] = task
         self._scheduler = asyncio.create_task(self._schedule_loop(), name="scheduler")
         self._ticker = asyncio.create_task(self._tick_loop(), name="ticker")
         self._feeds = asyncio.create_task(self._feed_loop(), name="feeds")
@@ -190,6 +198,7 @@ class Engine:
             "running_slots": len(self._running),
             "max_concurrent_tasks": int(self._settings_repo.get("max_concurrent_tasks") or 1),
             "background_loops": loops,
+            "invalid_settings": sorted(self._settings_repo.invalid_keys),
             "recent_errors": list(self._recent_errors),
         }
 

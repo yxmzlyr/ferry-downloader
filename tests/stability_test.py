@@ -1,0 +1,121 @@
+"""在临时数据库中复现启动、配置和运行环境故障。"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+
+from app.api.subscriptions import list_subscriptions
+from app.config import DEFAULT_SETTINGS
+from app.core.engine import Engine
+from app.core.feed import FeedItem
+from app.store.db import Database
+from app.store.repo import SettingsRepo, SubscriptionRepo, TaskRepo
+
+
+class StabilityTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db = Database(self.root / "test.db")
+        self.addCleanup(self.db.close)
+        self.tasks = TaskRepo(self.db)
+        self.subs = SubscriptionRepo(self.db)
+
+    def engine(self):
+        engine = Engine(self.tasks, SettingsRepo(self.db), self.subs)
+        self.addAsyncCleanup(engine.stop)
+        return engine
+
+    def saved(self, key, raw):
+        self.db.execute("INSERT INTO settings VALUES (?, ?)", (key, raw))
+
+    def record(self, name):
+        return self.tasks.create({
+            "url": "https://example.invalid/" + name, "filename": name,
+            "directory": str(self.root), "status": "paused",
+        })
+
+    async def test_invalid_settings_do_not_hide_valid_values_or_break_startup(self):
+        bad = {
+            "global_speed_limit": '"broken"', "connections": "400",
+            "max_concurrent_tasks": "null", "task_speed_limit": "NaN",
+            "download_dir": '"\\u0000bad"', "update_source": "[]", "bt_port": "-1",
+            "user_agent": '"\\ud800"', "cookie_file": "{" * 1200,
+        }
+        for key, raw in bad.items():
+            self.saved(key, raw)
+        self.saved("ui_theme", '"sunrise"')
+        self.saved("auto_start", "false")
+        engine = self.engine()
+        await engine.start()
+        settings = engine.settings()
+        for key in bad:
+            self.assertEqual(settings[key], DEFAULT_SETTINGS[key], key)
+        self.assertEqual(settings["ui_theme"], "sunrise")
+        self.assertIs(settings["auto_start"], False)
+        json.dumps(engine.snapshot(), ensure_ascii=False, allow_nan=False).encode()
+        self.assertEqual(set(engine.diagnostics()["invalid_settings"]), set(bad))
+        self.assertEqual(self.db.query_one("SELECT value FROM settings WHERE key='connections'")["value"], "400")
+        await engine.update_settings({"connections": DEFAULT_SETTINGS["connections"]})
+        self.assertNotIn("connections", engine.diagnostics()["invalid_settings"])
+        self.assertEqual(self.db.query_one("SELECT value FROM settings WHERE key='connections'")["value"],
+                         json.dumps(DEFAULT_SETTINGS["connections"]))
+
+    async def test_unreadable_task_is_isolated_without_deleting_history(self):
+        good, bad = self.record("valid"), self.record("broken")
+        self.db.execute("UPDATE tasks SET downloaded = 'bad' WHERE id = ?", (bad["id"],))
+        engine = self.engine()
+        await engine.start()
+        self.assertEqual([t["id"] for t in engine.snapshot()["tasks"]], [good["id"]])
+        self.assertEqual(engine.diagnostics()["recent_errors"][-1]["component"], "task-restore")
+        self.assertEqual(self.tasks.get(bad["id"])["downloaded"], "bad")
+
+    async def test_malformed_json_columns_do_not_break_task_list(self):
+        task = self.record("task")
+        self.db.execute("UPDATE tasks SET mirrors='{}', headers='true', meta=? WHERE id=?",
+                        ("[" * 1500, task["id"]))
+        engine = self.engine()
+        await engine.start()
+        restored = engine.get(task["id"])
+        self.assertEqual(restored.mirrors, [])
+        self.assertEqual(restored.headers, {})
+        self.assertEqual(restored.extra, {})
+
+    async def test_damaged_ids_and_nonfinite_dates_are_not_loaded(self):
+        invalid, other = self.record("invalid"), self.record("other")
+        self.db.execute("UPDATE tasks SET id='..' WHERE id=?", (invalid["id"],))
+        self.db.execute("UPDATE tasks SET created_at=? WHERE id=?", (float("inf"), other["id"]))
+        engine = self.engine()
+        await engine.start()
+        self.assertEqual(engine.snapshot()["tasks"], [])
+        self.assertEqual(len(self.tasks.list()), 2)
+
+    async def test_bad_subscription_rebuilds_baseline_without_replaying_history(self):
+        for name in ("good", "bad"):
+            sub = self.subs.create({"url": f"https://{name}.invalid/feed", "directory": str(self.root)})
+        self.db.execute("UPDATE subscriptions SET interval_min='bad', last_check=1, seen='[{}]' WHERE id=?",
+                        (sub["id"],))
+        engine = self.engine()
+        await engine.start()
+        items = [FeedItem("old", "old", link="https://example.invalid/old")]
+        with patch("app.core.engine.fetch_feed", return_value=items), \
+                patch("app.core.engine.build_record") as build:
+            await engine.poll_subscriptions()
+            build.assert_not_called()
+        rows = await list_subscriptions(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=engine))))
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["seen"], 1)
+            self.assertGreater(row["next_check"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

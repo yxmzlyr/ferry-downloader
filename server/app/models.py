@@ -179,6 +179,22 @@ class SettingsPatch(BaseModel):
     ui_theme: str | None = Field(default=None, max_length=64)
     ui_layout: str | None = Field(default=None, max_length=64)
 
+    @field_validator("*")
+    @classmethod
+    def _check_text(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            if "\x00" in value:
+                raise ValueError("设置包含无效字符")
+            value.encode("utf-8")
+        return value
+
+    @field_validator("download_dir")
+    @classmethod
+    def _check_download_dir(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("下载目录不能为空")
+        return value
+
 
 class SubscriptionCreate(BaseModel):
     model_config = ConfigDict(str_max_length=8192)

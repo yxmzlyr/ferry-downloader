@@ -9,7 +9,7 @@ from pathlib import Path
 
 SUITES = (
     "unit_test", "engine_test", "transfer_test", "rss_test",
-    "quark_test", "updater_retry_test", "lanzou_test",
+    "quark_test", "updater_retry_test", "lanzou_test", "stability_test",
 )
 
 
