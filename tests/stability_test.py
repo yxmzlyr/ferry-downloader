@@ -132,6 +132,31 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engine.diagnostics()["http_client_ready"])
         self.assertNotIn("proxy", SettingsRepo(self.db).invalid_keys)
 
+    async def test_supported_socks_proxies_can_be_saved_and_loaded(self):
+        engine = self.engine()
+        await engine.start()
+        for scheme in ("socks5", "socks5h"):
+            proxy = f"{scheme}://127.0.0.1:1080"
+            await engine.update_settings({"proxy": proxy})
+            self.assertEqual(SettingsRepo(self.db).get("proxy"), proxy)
+            self.assertTrue(engine.diagnostics()["http_client_ready"])
+        await engine.stop()
+        restored = self.engine()
+        await restored.start()
+        self.assertTrue(restored.diagnostics()["http_client_ready"])
+        self.assertEqual(restored.settings()["proxy"], proxy)
+
+    async def test_missing_socks_component_preserves_settings_for_repair(self):
+        proxy = "socks5://127.0.0.1:1080"
+        self.saved("proxy", json.dumps(proxy))
+        engine = self.engine()
+        with patch.dict(sys.modules, socksio=None):
+            await engine.start()
+            self.assertFalse(engine.diagnostics()["http_client_ready"])
+            self.assertEqual(engine.settings()["proxy"], proxy)
+        self.assertTrue(await engine.reload_client_if_needed())
+        self.assertTrue(engine.diagnostics()["http_client_ready"])
+
     async def test_missing_ca_bundle_can_be_repaired_without_restart(self):
         engine = self.engine()
         with patch.dict(os.environ, SSL_CERT_FILE=str(self.root / "missing.pem")):
