@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,7 +15,7 @@ from .base_task import ACTIVE_STATES, BaseTask
 from .browser_task import BrowserTask
 from .creator import build_record
 from .feed import fetch_feed, match_keywords
-from .fsutil import remove_dir, remove_path
+from .fsutil import remove_dir
 from .hls_task import HlsTask
 from .http_task import HttpTask
 from .probe import build_headers, is_direct_cn_host
@@ -39,7 +39,9 @@ class Engine:
         self._settings_repo = settings_repo
         self._subs = sub_repo
         self._tasks: dict[str, BaseTask] = {}
-        self._queue: asyncio.Queue[str] = asyncio.Queue()
+        # 任务 ID 同时用于去重与 FIFO 排序。暂停时直接撤销队位，恢复时排到队尾。
+        self._queue: OrderedDict[str, None] = OrderedDict()
+        self._schedule_changed = asyncio.Event()
         self._subscribers: set[asyncio.Queue] = set()
         self._global = RateLimiter(int(settings_repo.get("global_speed_limit") or 0))
         self._torrent = TorrentEngine()
@@ -50,7 +52,6 @@ class Engine:
         self._ticker: asyncio.Task | None = None
         self._feeds: asyncio.Task | None = None
         self._update: asyncio.Task | None = None
-        self._queued: set[str] = set()
         self._running: set[asyncio.Task] = set()
         self._stopping = False
         self._progress_saved: dict[str, tuple[int, float]] = {}
@@ -104,8 +105,9 @@ class Engine:
         handles = [h for h in (self._scheduler, self._ticker, self._feeds, self._update) if h]
         if handles:
             await asyncio.gather(*handles, return_exceptions=True)
+        self._queue.clear()
         for task in list(self._tasks.values()):
-            if task.active:
+            if task.active or task.status == "queued":
                 try:
                     await asyncio.wait_for(task.shutdown(), timeout=8)
                 except asyncio.TimeoutError:
@@ -117,8 +119,8 @@ class Engine:
                         task._persist(status="paused", downloaded=task.downloaded)
                     except Exception as exc:
                         self._record_error("shutdown-persist", exc)
-                except Exception:
-                    continue
+                except Exception as exc:
+                    self._record_error("shutdown-task", exc)
         runners = list(self._running)
         if runners:
             done, pending = await asyncio.wait(runners, timeout=5)
@@ -181,15 +183,15 @@ class Engine:
         }
         return {
             "stopping": self._stopping,
-            "queue_size": self._queue.qsize(),
-            "queued_ids": len(self._queued),
+            "queue_size": len(self._queue),
+            "queued_ids": len(self._queue),
             "running_slots": len(self._running),
             "max_concurrent_tasks": int(self._settings_repo.get("max_concurrent_tasks") or 1),
             "background_loops": loops,
             "recent_errors": list(self._recent_errors),
         }
 
-    def _record_error(self, component: str, error: Exception) -> None:
+    def _record_error(self, component: str, error: BaseException) -> None:
         self._recent_errors.append({"time": time.time(), "component": component,
                                     "type": type(error).__name__})
 
@@ -212,30 +214,27 @@ class Engine:
     def enqueue(self, task_id: str) -> None:
         if self._stopping:
             return
-        if task_id in self._queued:
+        if task_id in self._queue:
             return
         task = self._tasks.get(task_id)
-        if not task or task.status == "done":
+        if not task or task.status in ACTIVE_STATES or task.status == "done":
             return
         task.status = "queued"
-        self._queued.add(task_id)
-        self._queue.put_nowait(task_id)
+        self._queue[task_id] = None
+        self._schedule_changed.set()
 
     async def pause(self, task_id: str) -> None:
         task = self._tasks.get(task_id)
         if not task:
             return
-        self._queued.discard(task_id)
+        self._queue.pop(task_id, None)
         await task.pause()
 
     async def resume(self, task_id: str) -> None:
         task = self._tasks.get(task_id)
-        if not task:
-            return
-        if task.status in ACTIVE_STATES:
+        if self._stopping or not task or task.status not in ("paused", "cancelled", "error"):
             return
         task.error = None
-        # BT 任务需要把 libtorrent handle 一并恢复，不能只重新入队
         task.resume()
         self.enqueue(task_id)
 
@@ -243,31 +242,30 @@ class Engine:
         task = self._tasks.get(task_id)
         if not task:
             return
-        self._queued.discard(task_id)
+        self._queue.pop(task_id, None)
         await task.cancel()
 
     def remove(self, task_id: str, delete_files: bool = False) -> None:
         task = self._tasks.pop(task_id, None)
-        self._queued.discard(task_id)
+        self._queue.pop(task_id, None)
+        self._progress_saved.pop(task_id, None)
         if task:
             task.dispose(delete_files)
             remove_dir(task.workspace)
-            if delete_files and task.kind != "torrent":
-                candidate = task.final_path or (task.directory / task.filename)
+            if delete_files and task.kind != "torrent" and task.status == "done" and task.final_path:
+                candidate = task.final_path
                 try:
                     root = task.directory.resolve(strict=True)
                     resolved = candidate.resolve(strict=True)
-                    if resolved.is_file() and resolved.parent == root:
-                        remove_path(candidate)
+                    if resolved.is_file() and resolved.parent == root and candidate.parent.resolve() == root:
+                        candidate.unlink()
                 except (OSError, RuntimeError):
                     pass
         self._repo.delete(task_id)
 
     async def pause_all(self) -> int:
-        targets = [
-            task.id for task in list(self._tasks.values())
-            if task.status in ("downloading", "merging", "probing", "queued")
-        ]
+        # 先撤掉等待中的队位，防止活动任务收尾时调度器又启动下一个任务。
+        targets = list(self._queue) + [task.id for task in self._tasks.values() if task.active]
         for task_id in targets:
             await self.pause(task_id)
         if targets:
@@ -313,6 +311,7 @@ class Engine:
         self._torrent.apply_limits(settings)
         for task in self._tasks.values():
             task.apply_settings(settings)
+        self._schedule_changed.set()
         return settings
 
     async def reload_client_if_needed(self) -> bool:
@@ -343,24 +342,24 @@ class Engine:
 
     # ---------------------------------------------------------------- 调度
     async def _schedule_loop(self) -> None:
-        while True:
-            task_id = await self._queue.get()
-            self._queued.discard(task_id)
-            while len(self._running) >= int(self._settings_repo.get("max_concurrent_tasks") or 1):
-                await asyncio.sleep(0.2)
-                if self._stopping:
-                    return
-            task = self._tasks.get(task_id)
-            # 排队期间可能已被暂停/取消/删除：只启动仍处于 queued 的任务
-            if not task or task.status != "queued":
-                continue
-            runner = asyncio.create_task(self._run_task(task), name=f"slot-{task_id}")
-            self._running.add(runner)
-            runner.add_done_callback(self._running.discard)
+        while not self._stopping:
+            await self._schedule_changed.wait()
+            self._schedule_changed.clear()
+            limit = max(1, int(self._settings_repo.get("max_concurrent_tasks") or 1))
+            while self._queue and len(self._running) < limit and not self._stopping:
+                task_id, _ = self._queue.popitem(last=False)
+                task = self._tasks.get(task_id)
+                if not task or task.status != "queued":
+                    continue
+                runner = task.start()
+                self._running.add(runner)
+                runner.add_done_callback(self._slot_finished)
 
-    async def _run_task(self, task: BaseTask) -> None:
-        task.start()
-        await task.run_to_end()
+    def _slot_finished(self, runner: asyncio.Task) -> None:
+        self._running.discard(runner)
+        self._schedule_changed.set()
+        if not runner.cancelled() and (error := runner.exception()) is not None:
+            self._record_error("task-runner", error)
 
     # ---------------------------------------------------------------- 订阅
     async def _feed_loop(self) -> None:
@@ -485,7 +484,8 @@ class Engine:
             last = now
             for task in self._tasks.values():
                 task.sample_speed(dt)
-            self._broadcast(self.snapshot())
+            if self._subscribers:
+                self._broadcast(self.snapshot())
             counter += 1
             if counter % 8 == 0:
                 self._persist_progress()
@@ -496,7 +496,11 @@ class Engine:
             if task.active:
                 previous, saved_at = self._progress_saved.get(task.id, (-1, 0.0))
                 if task.downloaded != previous and (task.downloaded - previous >= 1024 * 1024 or now - saved_at >= 4):
-                    self._repo.update(task.id, downloaded=task.downloaded)
+                    try:
+                        self._repo.update(task.id, downloaded=task.downloaded)
+                    except Exception as exc:
+                        self._record_error("progress-save", exc)
+                        continue
                     self._progress_saved[task.id] = (task.downloaded, now)
 
     def snapshot(self) -> dict[str, Any]:

@@ -195,29 +195,20 @@ async def reprobe_task(request: Request, task_id: str) -> dict[str, Any]:
 
 @router.post("/tasks/{task_id}/pause")
 async def pause_task(request: Request, task_id: str) -> dict[str, Any]:
-    engine = _engine(request)
-    if not engine.get(task_id):
-        raise HTTPException(status_code=404, detail="任务不存在")
-    await engine.pause(task_id)
-    return engine.get(task_id).snapshot()  # type: ignore[union-attr]
+    await _engine(request).pause(task_id)
+    return await get_task(request, task_id)
 
 
 @router.post("/tasks/{task_id}/resume")
 async def resume_task(request: Request, task_id: str) -> dict[str, Any]:
-    engine = _engine(request)
-    if not engine.get(task_id):
-        raise HTTPException(status_code=404, detail="任务不存在")
-    await engine.resume(task_id)
-    return engine.get(task_id).snapshot()  # type: ignore[union-attr]
+    await _engine(request).resume(task_id)
+    return await get_task(request, task_id)
 
 
 @router.post("/tasks/{task_id}/cancel")
 async def cancel_task(request: Request, task_id: str) -> dict[str, Any]:
-    engine = _engine(request)
-    if not engine.get(task_id):
-        raise HTTPException(status_code=404, detail="任务不存在")
-    await engine.cancel(task_id)
-    return engine.get(task_id).snapshot()  # type: ignore[union-attr]
+    await _engine(request).cancel(task_id)
+    return await get_task(request, task_id)
 
 
 @router.delete("/tasks/{task_id}")

@@ -46,10 +46,6 @@ class TorrentTask(BaseTask):
         await super().pause()
         self._engine.pause(self.id)
 
-    def resume(self) -> None:
-        super().resume()
-        self._engine.resume(self.id)
-
     async def cancel(self) -> None:
         await super().cancel()
         self._engine.pause(self.id)
@@ -64,6 +60,9 @@ class TorrentTask(BaseTask):
                 self.status = "probing"
                 self._persist(status="probing")
                 await self._attach()
+            else:
+                # 等待调度名额期间，已有的 BT 句柄必须保持暂停。
+                self._engine.resume(self.id)
             self.status = "downloading"
             self._persist(status="downloading")
 
