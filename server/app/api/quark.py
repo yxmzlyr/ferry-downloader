@@ -145,7 +145,7 @@ async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dic
     settings = engine.settings()
     proxy = _proxy(settings)
     directory = _resolve_directory(payload.directory, engine)
-    cookie, _source, cookie_error = await quark.effective_cookie(settings)
+    cookie, source, cookie_error = await quark.effective_cookie(settings)
     if not cookie:
         detail = "需要先登录夸克网盘：请在「偏好设置 → 夸克网盘」点击「一键登录夸克」扫码，或在「浏览器 Cookie」中启用已登录的浏览器"
         if cookie_error:
@@ -171,9 +171,10 @@ async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dic
     except QuarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     errors.extend(resolved.get("errors") or [])
-    # 会话 Cookie（__puus 等）可能在转存/取直链过程中被夸克刷新，写回以便后续继续使用
-    refreshed_cookie = resolved.get("cookie")
-    if refreshed_cookie and quark._normalize_cookie(refreshed_cookie) != quark._normalize_cookie(cookie):
+    # 批量转存期间可能已退出或切换账号，不能用旧请求覆盖当前设置。
+    refreshed_cookie = quark._normalize_cookie(resolved["cookie"])
+    if (source == "settings" and refreshed_cookie and refreshed_cookie != cookie
+            and quark._normalize_cookie(engine.settings_repo.get("quark_cookie")) == cookie):
         _save_cookie(engine, refreshed_cookie)
 
     # 夸克 CDN 按连接限速，默认给到 16 连接；用户可继续在 1~32 内调整
@@ -190,11 +191,7 @@ async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dic
                 "directory": str(directory),
                 "total": size,
                 "connections": conn,
-                "headers": {
-                    "User-Agent": quark._UA,
-                    "Referer": "https://pan.quark.cn/",
-                    "Cookie": cookie,
-                },
+                "headers": quark.download_headers(resolved),
                 "checksum_type": None,
                 "checksum": None,
                 "etag": None,

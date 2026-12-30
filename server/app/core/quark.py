@@ -334,20 +334,38 @@ async def expand_selection(
     return {"files": files, "errors": errors, "truncated": truncated_any}
 
 
+class _TransferSession:
+    """一次批量转存只保留一份会话状态，所有后续请求均从这里取最新值。"""
+
+    def __init__(self, client: httpx.AsyncClient, cookie: str) -> None:
+        self.client = client
+        self.cookie = cookie
+
+    async def request(self, method: str, path: str, action: str, **kwargs: Any) -> dict[str, Any]:
+        response = await self.client.request(
+            method, f"{_PC_API}/{path}",
+            headers={"Cookie": self.cookie, "User-Agent": _PC_UA}, **kwargs,
+        )
+        self.cookie = refresh_session_cookie(self.cookie, response.headers.get_list("set-cookie"))
+        return _parse_json(response, action)
+
+
+def download_headers(resolved: dict[str, Any]) -> dict[str, str]:
+    """单文件解析和批量任务共用最终的会话。"""
+    return {"Cookie": resolved["cookie"], "User-Agent": _UA, "Referer": "https://pan.quark.cn/"}
+
+
 async def _save_group(
-    client: httpx.AsyncClient,
+    session: _TransferSession,
     pwd_id: str,
     stoken: str,
-    cookie: str,
     parent_fid: str,
     files: list[dict[str, Any]],
-) -> tuple[list[str], str]:
+) -> list[str]:
     """把同一源目录下的一批文件转存到用户网盘根目录，返回对应的新 fid。"""
-    auth_headers = {"Cookie": cookie, "User-Agent": _PC_UA}
-    resp = await client.post(
-        f"{_PC_API}/share/sharepage/save",
+    save_data = await session.request(
+        "POST", "share/sharepage/save", "夸克转存获取直链",
         params={"pr": "ucpro", "fr": "pc"},
-        headers=auth_headers,
         json={
             "fid_list": [item["fid"] for item in files],
             "fid_token_list": [item["share_fid_token"] for item in files],
@@ -360,8 +378,6 @@ async def _save_group(
             "scene": "link",
         },
     )
-    refreshed_cookie = refresh_session_cookie(cookie, resp.headers.get("set-cookie"))
-    save_data = _parse_json(resp, "夸克转存获取直链")
     data = save_data.get("data") or {}
 
     def _extract_fids(payload: dict[str, Any]) -> list[str]:
@@ -374,13 +390,10 @@ async def _save_group(
     if not saved_fids and task_id:
         for retry_idx in range(120):
             await asyncio.sleep(0.5)
-            task_resp = await client.get(
-                f"{_PC_API}/task",
-                headers=auth_headers,
+            task_data = await session.request(
+                "GET", "task", "夸克转存任务查询",
                 params={"pr": "ucpro", "fr": "pc", "task_id": task_id, "retry_index": str(retry_idx)},
             )
-            refreshed_cookie = refresh_session_cookie(refreshed_cookie, task_resp.headers.get("set-cookie"))
-            task_data = _parse_json(task_resp, "夸克转存任务查询")
             task_payload = task_data.get("data") or {}
             status = task_payload.get("status")
             if status == 2:
@@ -393,24 +406,19 @@ async def _save_group(
 
     if len(saved_fids) != len(files):
         raise QuarkError("夸克转存结果数量与选中文件不一致，请重试")
-    return saved_fids, refreshed_cookie
+    return saved_fids
 
 
 async def _download_urls(
-    client: httpx.AsyncClient,
-    cookie: str,
+    session: _TransferSession,
     saved_fids: list[str],
-) -> tuple[dict[str, str], str]:
-    auth_headers = {"Cookie": cookie, "User-Agent": _PC_UA}
+) -> dict[str, str]:
     params = {"pr": "ucpro", "fr": "pc", "sys": "win32", "ve": "2.5.56", "ut": "", "guid": ""}
-    resp = await client.post(
-        f"{_PC_API}/file/download",
+    data = await session.request(
+        "POST", "file/download", "夸克直链获取",
         params=params,
-        headers=auth_headers,
         json={"fids": saved_fids},
     )
-    refreshed_cookie = refresh_session_cookie(cookie, resp.headers.get("set-cookie"))
-    data = _parse_json(resp, "夸克直链获取")
     rows = data.get("data") or []
     result: dict[str, str] = {}
     for index, row in enumerate(rows if isinstance(rows, list) else []):
@@ -428,20 +436,17 @@ async def _download_urls(
     for saved_fid in saved_fids:
         if saved_fid in result:
             continue
-        single = await client.post(
-            f"{_PC_API}/file/download",
+        single_data = await session.request(
+            "POST", "file/download", "夸克直链获取",
             params=params,
-            headers=auth_headers,
             json={"fids": [saved_fid]},
         )
-        refreshed_cookie = refresh_session_cookie(refreshed_cookie, single.headers.get("set-cookie"))
-        single_data = _parse_json(single, "夸克直链获取")
         single_rows = single_data.get("data") or []
-        if single_rows and isinstance(single_rows[0], dict):
+        if isinstance(single_rows, list) and single_rows and isinstance(single_rows[0], dict):
             url = str(single_rows[0].get("download_url") or "")
             if url:
                 result[saved_fid] = url
-    return result, refreshed_cookie
+    return result
 
 
 def refresh_session_cookie(cookie: str, set_cookie: str | list[str] | None) -> str:
@@ -498,16 +503,14 @@ async def resolve_files(
         groups.setdefault(str(item.get("parent_fid") or "0"), []).append(item)
     results: list[dict[str, Any]] = []
     errors: list[str] = []
-    refreshed_cookie = cookie
     try:
         async with _new_client(proxy) as client:
+            session = _TransferSession(client, cookie)
             info = await _fetch_share_token(client, pwd_id, pwd)
             for parent_fid, group in groups.items():
                 try:
-                    saved_fids, refreshed_cookie = await _save_group(
-                        client, pwd_id, info["stoken"], refreshed_cookie, parent_fid, group
-                    )
-                    urls, refreshed_cookie = await _download_urls(client, refreshed_cookie, saved_fids)
+                    saved_fids = await _save_group(session, pwd_id, info["stoken"], parent_fid, group)
+                    urls = await _download_urls(session, saved_fids)
                     for original, saved_fid in zip(group, saved_fids):
                         link = urls.get(saved_fid, "")
                         if not link:
@@ -521,7 +524,7 @@ async def resolve_files(
         raise
     except httpx.HTTPError as exc:
         raise QuarkError(_network_error("夸克网络请求", exc, proxy)) from exc
-    return {"files": results, "errors": errors, "title": info["title"], "cookie": refreshed_cookie}
+    return {"files": results, "errors": errors, "title": info["title"], "cookie": session.cookie}
 
 
 # --------------------------------------------------------------------- Cookie 读取
@@ -877,7 +880,7 @@ async def resolve_quark(_client: Any, url: str, headers: dict[str, str]) -> Reso
                 ok=True,
                 url=first["url"],
                 filename=target_name,
-                headers={"Cookie": quark_cookie, "User-Agent": _UA, "Referer": "https://pan.quark.cn/"},
+                headers=download_headers(resolved),
                 note="夸克网盘直链（多线程分段，受服务器 Range 支持）",
             )
     except QuarkError as exc:

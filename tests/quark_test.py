@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -71,10 +72,25 @@ def _mock_transport(state: dict):
         if path.endswith("/file/download"):
             payload = json.loads(request.content.decode("utf-8"))
             state.setdefault("download_requests", []).append(payload)
+            if state.get("partial") and len(payload["fids"]) > 1:
+                return httpx.Response(200, json={"code": 0, "data": []})
             return httpx.Response(200, json={"code": 0, "status": 200, "data": [{"fid": fid, "download_url": f"https://dl.example/{fid}?sig=1"} for fid in payload["fids"]]})
         return httpx.Response(404, json={"code": 404, "message": "not found"})
 
-    return httpx.MockTransport(handler)
+    async def rotate(request):
+        response = await handler(request)
+        if state.get("rotate") and request.url.host == "drive-pc.quark.cn":
+            cookies = state.setdefault("cookies", [])
+            cookies.append(request.headers["cookie"])
+            step = len(cookies)
+            response.headers.update([
+                ("Set-Cookie", "ignored=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT"),
+                ("Set-Cookie", f"__pus=p{step}; Path=/"),
+                ("Set-Cookie", f"__puus=u{step}; Path=/"),
+            ])
+        return response
+
+    return httpx.MockTransport(rotate)
 
 
 class QuarkTests(unittest.IsolatedAsyncioTestCase):
@@ -201,10 +217,49 @@ class QuarkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refreshed, cookie)
 
     async def test_resolve_files_returns_refreshed_cookie(self):
-        files = [{"fid": "f1", "name": "a.txt", "size": 10, "share_fid_token": "t1", "parent_fid": "dir1", "is_dir": False}]
-        result = await quark.resolve_files("__pus=1; __puus=2", "https://pan.quark.cn/s/abc123", None, files)
-        self.assertIn("cookie", result)
+        self.state.update(rotate=True, partial=True)
+        files = [{"fid": f"f{i}", "name": f"{i}.txt", "share_fid_token": f"t{i}"} for i in (1, 2)]
+        result = await quark.resolve_files("__pus=p0; __puus=u0", "https://pan.quark.cn/s/abc123", None, files)
+        self.assertEqual(self.state["cookies"], [f"__pus=p{i}; __puus=u{i}" for i in range(5)])
+        self.assertEqual(result["cookie"], "__pus=p5; __puus=u5")
         self.assertEqual(result["files"][0]["url"], "https://dl.example/saved-f1?sig=1")
+
+    async def test_direct_resolution_uses_last_cookie(self):
+        self.state["rotate"] = True
+        result = await quark.resolve_quark(None, "https://pan.quark.cn/s/abc123",
+                                           {"X-Quark-Cookie": "__pus=p0; __puus=u0"})
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.headers["Cookie"], "__pus=p3; __puus=u3")
+
+    async def test_batch_uses_latest_cookie_without_overwriting_account_change(self):
+        from app.api.quark import quark_download
+        from app.core.engine import Engine
+        from app.models import QuarkDownloadRequest
+        from app.store.db import Database
+        from app.store.repo import SettingsRepo, SubscriptionRepo, TaskRepo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "quark.db")
+            settings = SettingsRepo(db)
+            engine = Engine(TaskRepo(db), settings, SubscriptionRepo(db))
+            request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=engine)))
+            payload = QuarkDownloadRequest(url="https://pan.quark.cn/s/abc123", directory=tmp,
+                                           items=[{"fid": "f1", "parent_fid": "dir1"}], start=False)
+
+            async def switch(*args, **kwargs):
+                settings.patch({"quark_cookie": "__pus=other"})
+                return {"cookie": "__pus=fresh", "files": [{"name": "a.txt", "url": "https://dl.example/f1"}]}
+
+            try:
+                settings.patch({"quark_cookie": "__pus=initial"})
+                with patch.object(quark, "resolve_files", side_effect=switch):
+                    result = await quark_download(request, payload)
+                self.assertEqual(settings.get("quark_cookie"), "__pus=other")
+                self.assertEqual(engine.repo.list()[0]["headers"]["Cookie"], "__pus=fresh")
+                self.assertNotIn("__pus=", json.dumps(result))
+            finally:
+                await engine.stop()
+                db.close()
 
     async def test_new_client_uses_explicit_or_detected_proxy(self):
         self.patch.stop()
