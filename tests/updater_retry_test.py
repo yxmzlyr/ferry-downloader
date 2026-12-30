@@ -11,13 +11,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ.setdefault("FERRY_DATA_DIR", str(Path(r"D:\多程下载器\tests\_unit_data")))
+ROOT = Path(__file__).resolve().parents[1]
+os.environ.setdefault("FERRY_DATA_DIR", str(ROOT / "tests" / "_unit_data"))
 os.environ.setdefault("FERRY_TEST_MODE", "1")
 
 import sys
 
-sys.path.insert(0, r"D:\多程下载器\server")
-sys.path.insert(0, r"D:\多程下载器")
+sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(ROOT))
 
 import httpx  # noqa: E402
 

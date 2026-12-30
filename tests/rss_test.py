@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -15,9 +17,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
 from app.core.engine import Engine, MAX_SEEN_ITEMS
 from app.core.errors import DownloadError
-from app.core.feed import FeedItem
+from app.core.feed import FeedItem, fetch_feed
+from app.core import updater
 from app.store.db import Database
 from app.store.repo import SettingsRepo, SubscriptionRepo, TaskRepo
+
+
+class RedirectTests(unittest.IsolatedAsyncioTestCase):
+    async def _check_redirect(self, fetch):
+        requests, lookups = [], []
+
+        async def resolve(host, port, **kwargs):
+            lookups.append(host)
+            address = "8.8.8.8" if host == "source.invalid" else "192.168.1.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+        def redirect(request):
+            requests.append(request.url.host)
+            return httpx.Response(302, headers={"Location": "https://private.invalid/file"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(redirect)) as client:
+            with patch.dict(os.environ, FERRY_TEST_ALLOW_LOCAL_URLS="0"), \
+                    patch.object(asyncio.get_running_loop(), "getaddrinfo", side_effect=resolve):
+                with self.assertRaisesRegex(DownloadError, "内网"):
+                    await fetch(client, "https://source.invalid/file")
+        self.assertEqual(requests, ["source.invalid"])
+        self.assertEqual(lookups, ["source.invalid", "private.invalid"])
+
+    async def test_rss_checks_redirect_before_connecting(self):
+        await self._check_redirect(fetch_feed)
+
+    async def test_update_checks_redirect_before_connecting(self):
+        await self._check_redirect(updater._get_with_retry)
 
 
 class SubscriptionTests(unittest.IsolatedAsyncioTestCase):

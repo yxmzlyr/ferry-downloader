@@ -151,6 +151,12 @@ web/                    Vue 3 + Vite 前端
 
 ## 九、自动化测试
 
+在项目根目录运行后端离线回归，添加 `-v` 可查看每个用例。运行器使用临时 SQLite、模拟网络和独立的临时下载目录，进程结束时清理测试数据。
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 tests\run_backend.py
+```
+
 `tests/` 下是可直接运行的验收与单元测试，不需要 pytest：
 
 ```bash

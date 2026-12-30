@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from fastapi import HTTPException
 
 from app.api.settings import patch_settings
+from app.api.tasks import create_task
 from app.core.base_task import BaseTask
 from app.core.engine import Engine
-from app.models import SettingsPatch
+from app.models import SettingsPatch, TaskCreate
 from app.store.db import Database
 from app.store.repo import SettingsRepo, SubscriptionRepo, TaskRepo
 
@@ -80,6 +81,16 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         task = self.create("done", status="done")
         await self.engine.resume(task.id)
         self.assertEqual(task.status, "done")
+        self.assertEqual(self.engine.diagnostics()["queue_size"], 0)
+
+    async def test_direct_api_persists_one_paused_task(self):
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=self.engine)))
+        payload = TaskCreate(url="https://files.invalid/item.bin", directory=str(self.root), start=False)
+        profile = {"filename": "item.bin", "total": 8, "ranges": True}
+        with patch("app.core.creator.probe_link", return_value=profile):
+            result = await create_task(request, payload)
+        self.assertEqual(result["status"], "paused")
+        self.assertEqual([row["id"] for row in self.engine.repo.list()], [result["id"]])
         self.assertEqual(self.engine.diagnostics()["queue_size"], 0)
 
     async def test_pause_before_first_run_prevents_work(self):

@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-ROOT = Path(r"D:\多程下载器")
+ROOT = Path(__file__).resolve().parents[1]
 os.environ.setdefault("FERRY_DATA_DIR", str(ROOT / "tests" / "_unit_data"))
 os.environ.setdefault("FERRY_TEST_MODE", "1")
 
