@@ -153,6 +153,11 @@ class SubscriptionRepo:
             if key == "seen":
                 value = json.dumps(value, ensure_ascii=False)
             patch[key] = value
+        if "url" in patch:
+            current = self.get(sub_id)
+            if current and current["url"] != patch["url"]:
+                # 更换源后，首次检查只记录新源的基线。
+                patch.update(seen="[]", last_check=None)
         if patch:
             assignments = ", ".join(f"{key} = ?" for key in patch)
             self._db.execute(
@@ -162,6 +167,19 @@ class SubscriptionRepo:
 
     def delete(self, sub_id: str) -> None:
         self._db.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+
+    def add_item(
+        self, sub: dict[str, Any], data: dict[str, Any], seen: list[str]
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """旧订阅快照不能产生任务，任务与已处理标记必须同时落库。"""
+        with self._db.transaction():
+            if self.get(sub["id"]) != sub:
+                return None
+            record = TaskRepo(self._db).create(data)
+            updated = self.update(sub["id"], seen=seen)
+            if updated is None:
+                raise RuntimeError("订阅记录已失效")
+            return record, updated
 
 
 class SettingsRepo:

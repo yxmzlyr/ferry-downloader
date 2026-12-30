@@ -73,10 +73,8 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
     engine = _engine(request)
     directory = _resolve_directory(payload.directory, engine)
     settings = engine.settings()
-    headers = build_headers(str(settings["user_agent"]), payload.headers)
     try:
-        record = await build_record(
-            engine.repo,
+        data = await build_record(
             client=_client(request),
             url=payload.url,
             mirrors=payload.mirrors[:8],
@@ -97,7 +95,7 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
         )
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    task = engine.create(record, autostart=payload.start)
+    task = engine.create(engine.repo.create(data), autostart=payload.start)
     # 立即推送一次 SSE 快照，点击开始下载后卡片秒出，无需等下一个 500ms tick
     engine._broadcast(engine.snapshot())  # noqa: SLF001
     return task.snapshot()

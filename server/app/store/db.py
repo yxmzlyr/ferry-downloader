@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -102,15 +104,27 @@ class Database:
         rows = self.query(sql, params)
         return rows[0] if rows else None
 
-    def execute(self, sql: str, params: Iterable[Any] = ()) -> None:
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """同步操作共用一次提交，任一步失败时由 SQLite 回滚整组写入。"""
         with self._lock:
+            if self._conn.in_transaction:
+                yield
+                return
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield
+
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> None:
+        with self.transaction():
             self._conn.execute(sql, tuple(params))
-            self._conn.commit()
 
     def close(self) -> None:
         with self._lock:
-            self._conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-            self._conn.close()
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            finally:
+                self._conn.close()
 
     def health(self) -> bool:
         with self._lock:

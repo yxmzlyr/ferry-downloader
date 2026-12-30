@@ -114,6 +114,7 @@ async def check_now(request: Request, sub_id: str) -> dict[str, Any]:
         raise HTTPException(
             status_code=400, detail=f"订阅获取失败：{type(exc).__name__}"
         ) from exc
-    except DownloadError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"created": created, "subscription": _decorate(_repo(request).get(sub_id))}
+    current = _repo(request).get(sub_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="订阅不存在")
+    return {"created": created, "subscription": _decorate(current)}

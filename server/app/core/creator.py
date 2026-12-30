@@ -8,7 +8,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 
-from ..store.repo import TaskRepo
 from .douyin import is_douyin
 from .errors import DownloadError
 from .extractor import _FFMPEG, _is_youtube, try_extract
@@ -281,7 +280,6 @@ async def probe_link(
 
 
 async def build_record(
-    repo: TaskRepo,
     *,
     client: httpx.AsyncClient,
     url: str,
@@ -301,6 +299,7 @@ async def build_record(
     direct_client: httpx.AsyncClient | None = None,
     quark_cookie: str | None = None,
 ) -> dict[str, Any]:
+    """只解析任务数据，交给调用方在确认任务仍有效后入库。"""
     # 视频页面链接先借 yt-dlp 提取真实媒体地址；提取成功则复用现有 http/hls 引擎。
     # 提取失败/超时/非页面链接一律静默回退为普通直链，不影响原有能力。
     user_agent = str(headers.get("User-Agent") or "")
@@ -316,7 +315,7 @@ async def build_record(
         chosen_name = (filename or "").strip() or default_name
         if req_quality == "audio" and chosen_name.lower().endswith(".mp4"):
             chosen_name = chosen_name[:-4]
-        return repo.create({
+        return {
             "url": url,
             "mirrors": [],
             "filename": sanitize_filename(chosen_name),
@@ -333,7 +332,7 @@ async def build_record(
             "kind": "video",
             "meta": {"quality": req_quality or "best"},
             "status": "queued" if start else "paused",
-        })
+        }
     if extracted.ok:
         url = extracted.url
         if extracted.filename and not filename:
@@ -354,7 +353,7 @@ async def build_record(
     if resolved is not None and resolved.ok:
         if resolved.kind == "browser":
             # 需要浏览器人机验证（如蓝奏云）：创建浏览器下载任务，保留原始页面 URL
-            return repo.create({
+            return {
                 "url": resolved.url,
                 "mirrors": [],
                 "filename": sanitize_filename(
@@ -372,7 +371,7 @@ async def build_record(
                 "ranges": 0,
                 "kind": "browser",
                 "status": "queued" if start else "paused",
-            })
+            }
         url = resolved.url or url
         if resolved.filename and not filename:
             filename = resolved.filename
@@ -422,4 +421,4 @@ async def build_record(
         record["filename"] += ".ts"
     if kind == "torrent" and not record["filename"]:
         raise DownloadError("无法识别种子名称")
-    return repo.create(record)
+    return record

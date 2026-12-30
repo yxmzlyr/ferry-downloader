@@ -97,9 +97,9 @@ def match_keywords(title: str, keywords: str) -> bool:
 async def fetch_feed(
     client: httpx.AsyncClient, url: str, headers: dict[str, str] | None = None
 ) -> list[FeedItem]:
-    current = await validate_public_http_url(url)
+    current = url
     for hop in range(MAX_REDIRECTS + 1):
-        await validate_public_http_url(current)
+        current = await validate_public_http_url(current)
         async with client.stream(
             "GET", current, headers=headers or {}, follow_redirects=False
         ) as response:

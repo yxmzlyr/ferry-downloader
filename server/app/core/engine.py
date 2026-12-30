@@ -51,6 +51,7 @@ class Engine:
         self._scheduler: asyncio.Task | None = None
         self._ticker: asyncio.Task | None = None
         self._feeds: asyncio.Task | None = None
+        self._checks: dict[str, asyncio.Task[int]] = {}
         self._update: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()
         self._stopping = False
@@ -97,12 +98,10 @@ class Engine:
         if self._stopping:
             return
         self._stopping = True
-        # Stop producers first. The scheduler is cancelled and joined before
-        # task runners are asked to persist their final checkpoints.
-        for handle in (self._scheduler, self._ticker, self._feeds, self._update):
-            if handle:
-                handle.cancel()
         handles = [h for h in (self._scheduler, self._ticker, self._feeds, self._update) if h]
+        handles.extend(self._checks.values())
+        for handle in handles:
+            handle.cancel()
         if handles:
             await asyncio.gather(*handles, return_exceptions=True)
         self._queue.clear()
@@ -381,59 +380,87 @@ class Engine:
             if now - last < int(sub["interval_min"]) * 60:
                 continue
             try:
-                await self.check_subscription(sub)
-            except Exception:
-                continue
+                await self.check_subscription(sub, automatic=True)
+            except Exception as exc:
+                self._record_error("rss-check", exc)
 
-    async def check_subscription(self, sub: dict[str, Any]) -> int:
-        """返回本次新建的任务数。首次检查只记录基线，不批量补下历史条目。"""
+    async def check_subscription(self, sub: dict[str, Any], *, automatic: bool = False) -> int:
+        """手动检查与后台轮询共享同一次抓取，调用方断开时不打断其他等待者。"""
+        sub_id = sub["id"]
+        if self._stopping:
+            return 0
+        check = self._checks.get(sub_id)
+        if check is None:
+            current = self._subs.get(sub_id)
+            if not current:
+                return 0
+            if automatic and (not current["enabled"] or current["last_check"] != sub["last_check"]):
+                return 0
+            check = asyncio.create_task(self._check_subscription(current), name=f"rss-{sub_id}")
+            self._checks[sub_id] = check
+
+            def finished(handle: asyncio.Task) -> None:
+                self._checks.pop(sub_id, None)
+                if not handle.cancelled():
+                    handle.exception()  # 即使所有等待者均已断开，也要接收异常。
+
+            check.add_done_callback(finished)
+        return await asyncio.shield(check)
+
+    async def _check_subscription(self, sub: dict[str, Any]) -> int:
+        sub_id = sub["id"]
         baseline = sub["last_check"] is None
-        items = await fetch_feed(self.client, sub["url"], build_headers(str(self.settings()["user_agent"])))
+        settings = self.settings()
+        items = await fetch_feed(self.client, sub["url"], build_headers(str(settings["user_agent"])))
+        if self._stopping or self._subs.get(sub_id) != sub:
+            return 0
         seen = list(sub["seen"])
-        seen_set = set(seen)
+        visited = set(seen)
         directory = Path(sub["directory"]).expanduser()
         directory.mkdir(parents=True, exist_ok=True)
 
         created = 0
-        for item in reversed(items):
-            if item.uid in seen_set:
+        # 只处理去重窗口覆盖的条目，防止超长订阅的历史条目反复被当成新增。
+        for item in reversed(items[:MAX_SEEN_ITEMS]):
+            if item.uid in visited:
                 continue
-            seen.append(item.uid)
-            seen_set.add(item.uid)
-            if baseline:
-                continue
-            if not match_keywords(item.title, sub["keywords"]):
+            visited.add(item.uid)
+            if baseline or not item.target or not match_keywords(item.title, sub["keywords"]):
+                seen.append(item.uid)
                 continue
             if created >= MAX_ITEMS_PER_CHECK:
-                continue
-            target = item.target
-            if not target:
-                continue
+                break
             try:
-                target = await validate_public_http_url(target)
-                record = await build_record(
-                    self._repo,
+                target = await validate_public_http_url(item.target)
+                data = await build_record(
                     client=self.client,
                     url=target,
                     mirrors=[],
                     directory=directory,
                     filename=None,
-                    connections=int(self.settings()["connections"]),
+                    connections=int(settings["connections"]),
                     headers={},
-                    checksum_type=self.settings()["checksum_type"],
+                    checksum_type=settings["checksum_type"],
                     checksum=None,
                     start=True,
                 )
-                self.create(record, autostart=True)
-                created += 1
             except Exception as exc:
                 self._record_error("rss-item", exc)
+                if self._stopping or self._subs.get(sub_id) != sub:
+                    return created
                 continue
+            if self._stopping:
+                return created
+            seen.append(item.uid)
+            result = self._subs.add_item(sub, data, seen[-MAX_SEEN_ITEMS:])
+            if result is None:
+                return created
+            record, sub = result
+            self.create(record, autostart=True)
+            created += 1
 
-        # 保留足够的去重窗口：过小会让首次基线里较早的条目在下一轮被当成新条目
-        self._subs.update(
-            sub["id"], seen=seen[-MAX_SEEN_ITEMS:], last_check=time.time()
-        )
+        if self._subs.get(sub_id) == sub:
+            self._subs.update(sub_id, seen=seen[-MAX_SEEN_ITEMS:], last_check=time.time())
         return created
 
     def resolve_update_source(self) -> str:
