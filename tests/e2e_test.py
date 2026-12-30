@@ -10,9 +10,10 @@ from pathlib import Path
 
 import httpx
 
-APP = "http://127.0.0.1:8899"
-FIX = "http://127.0.0.1:8901"
-BASE = Path(os.environ.get("FERRY_TEST_ROOT", r"D:\DeepSeek\软件测试和完善\testdata"))
+# 仅由隔离运行器绑定地址，避免清理任务时连接到用户已有的服务。
+APP = ""
+FIX = ""
+BASE = Path(os.environ.get("FERRY_TEST_ROOT", "."))
 DOWNLOADS = BASE / "downloads"
 UPDATE = BASE / "update-src"
 HEADERS = {"x-duocheng-client": "1"}
@@ -496,4 +497,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from run_e2e import main as run_isolated
+
+    client.close()
+    run_isolated()
