@@ -77,7 +77,7 @@ TASK_WORKSPACE = DATA_DIR / "tasks"
 DB_PATH = DATA_DIR / "duocheng.db"
 
 APP_NAME = "Ferry"
-APP_VERSION = "3.0.5"
+APP_VERSION = "3.0.6"
 
 def _download_candidates() -> list[Path]:
     return [root / "Ferry下载" for root in _drive_roots()] + [Path.home() / "Downloads" / "Ferry下载"]

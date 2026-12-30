@@ -1,10 +1,17 @@
 {
-  "version": "3.0.5",
-  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.5/ferry-3.0.5.zip",
-  "sha256": "645e24b5dcde8208bb30228f7530466188c2bb6e43132fadfc15822d0c85665b",
-  "notes": "精修窗口底部阴影零截断：将透明缓冲外边距扩展至 20px/22px/26px 并收紧柔影高斯半径（0 5px 14px -3px），在纯亮色壁纸下提前 7px 自然衰减至 0% 透明度，彻底消除底部水平阴影截断线。",
-  "size": 120285436,
+  "version": "3.0.6",
+  "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.6/ferry-3.0.6.zip",
+  "sha256": "c18ac60ecb668a53cc02088e3dd950eadb15ed55549e3bb47a056d84f328b4f6",
+  "notes": "提升启动和断点续传稳定性，修复重复分片导致文件内容错误、代理切换中断下载和异常任务阻塞队列等问题。改进磁盘空间不足、配置损坏、RSS 去重、夸克会话刷新与更新重试处理，补齐 SOCKS5 和 SOCKS5H 支持。",
+  "size": 121390880,
   "versions": [
+    {
+      "version": "3.0.6",
+      "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.6/ferry-3.0.6.zip",
+      "sha256": "c18ac60ecb668a53cc02088e3dd950eadb15ed55549e3bb47a056d84f328b4f6",
+      "notes": "提升启动和断点续传稳定性，修复重复分片导致文件内容错误、代理切换中断下载和异常任务阻塞队列等问题。改进磁盘空间不足、配置损坏、RSS 去重、夸克会话刷新与更新重试处理，补齐 SOCKS5 和 SOCKS5H 支持。",
+      "size": 121390880
+    },
     {
       "version": "3.0.5",
       "url": "https://github.com/yxmzlyr/ferry-downloader/releases/download/v3.0.5/ferry-3.0.5.zip",
