@@ -25,7 +25,12 @@ def main() -> int:
     sys.addaudithook(offline)
     with tempfile.TemporaryDirectory(prefix="ferry-backend-") as tmp:
         tempfile.tempdir = tmp
+        # 基础用例不依赖运行机器的代理或证书，异常配置由稳定性用例逐项注入。
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+            os.environ.pop(name, None)
+            os.environ.pop(name.lower(), None)
         os.environ.update(
+            NO_PROXY="*",
             FERRY_DATA_DIR=str(Path(tmp) / "data"),
             FERRY_CACHE_ROOT=str(Path(tmp) / "cache"),
             FERRY_TEST_MODE="1",

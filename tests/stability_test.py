@@ -170,6 +170,17 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await engine.reload_client_if_needed())
         self.assertTrue(engine.diagnostics()["http_client_ready"])
 
+    async def test_malformed_system_proxy_does_not_disable_the_scheduler(self):
+        engine = self.engine()
+        bad = "http://proxy.invalid:bad"
+        with patch.dict(os.environ, HTTP_PROXY=bad, HTTPS_PROXY=bad, NO_PROXY=""):
+            await engine.start()
+            self.assertFalse(engine.diagnostics()["http_client_ready"])
+            self.assertTrue(all(engine.diagnostics()["background_loops"].values()))
+            self.assertEqual(engine.settings()["proxy"], "")
+        self.assertTrue(await engine.reload_client_if_needed())
+        self.assertTrue(engine.diagnostics()["http_client_ready"])
+
     def test_new_install_skips_unwritable_drive_and_keeps_existing_db(self):
         first, second = self.root / "盘一", self.root / "盘二"
         for drive in (first, second):

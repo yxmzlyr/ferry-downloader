@@ -62,7 +62,7 @@ cd web && npm install && npm run build
   --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto ^
   --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl ^
   --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan.on ^
-  --hidden-import pythonnet --hidden-import app.main desktop.py
+  --hidden-import pythonnet --hidden-import socksio --hidden-import app.main desktop.py
 ```
 
 ## 四、使用流程
@@ -149,6 +149,13 @@ web/                    Vue 3 + Vite 前端
 - 发现新版本 → 下载（带进度与 SHA-256 校验）→ 「重启并更新」；
 - 更新由一个 PowerShell 脚本完成（UTF-8 BOM，兼容中文路径）：等进程退出 → 覆盖安装目录 → 重新启动。
 
+## 启动和下载故障排查
+
+- Windows 打包版会在可用的 D、E、F、G 盘和 `%LOCALAPPDATA%` 下依次查找 `Ferry数据\duocheng.db`。找不到旧库时才选择可写目录。数据库放在移动盘时，可用 `FERRY_DATA_DIR` 指定数据文件夹，防止移除设备后误用其他库。
+- 自选下载目录暂时不可用时，仍可打开偏好设置更换路径。磁盘空间不足时，先释放空间再重试。损坏的 HTTP 分片布局会重新规划，无法清理旧分片时会停止合并。
+- `GET /api/system/health` 中的 `engine.invalid_settings` 列出使用默认值的异常设置名。重新保存相应字段可以修复。无法加载的任务会在 `engine.recent_errors` 中留下 `task-restore` 记录，原始任务仍保留在数据库中。
+- `engine.http_client_ready` 为 `false` 时，请检查已保存的代理、系统代理及 `SSL_CERT_FILE` / `SSL_CERT_DIR`，修正后重新保存代理。共享 HTTP 客户端在此期间拒绝请求。此字段只说明连接池是否成功初始化，无法判断远端服务是否可达。
+
 ## 九、自动化测试
 
 在项目根目录运行后端离线回归，添加 `-v` 可查看每个用例。运行器使用临时 SQLite、模拟网络和独立的临时下载目录，进程结束时清理测试数据。
@@ -163,7 +170,7 @@ web/                    Vue 3 + Vite 前端
 # 1) 纯函数与任务逻辑（约 1 秒）
 .venv\Scripts\python.exe -m unittest discover -s tests -p unit_test.py -v
 
-# 2) 后端端到端：脚本自己起测试源(8901)和服务(8899)
+# 2) 后端端到端，使用临时数据库、随机回环端口和本地测试源，包含服务重启后续传
 .venv\Scripts\python.exe tests\run_e2e.py
 
 # 3) 界面验收：同样自起服务，Playwright + 完整 Chromium
