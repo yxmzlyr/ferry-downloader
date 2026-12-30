@@ -13,7 +13,10 @@ class RateLimiter:
         self._lock = asyncio.Lock()
 
     def set_rate(self, rate_kbps: int) -> None:
-        self.rate = max(0, int(rate_kbps)) * 1024
+        rate = max(0, int(rate_kbps)) * 1024
+        if self.rate == rate:
+            return
+        self.rate = rate
         self._tokens = 0.0
         self._stamp = time.monotonic()
 

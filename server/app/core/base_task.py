@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ import httpx
 
 from ..config import TASK_WORKSPACE
 from ..store.repo import TaskRepo
+from .errors import Stopped
 from .throttle import ChainLimiter, RateLimiter
 
 ACTIVE_STATES = {"probing", "downloading", "merging"}
@@ -147,11 +149,18 @@ class BaseTask:
             self.speed = instant if self.speed == 0 else int(self.speed * 0.55 + instant * 0.45)
 
     # ---------------------------------------------------------------- 生命周期
-    def start(self) -> None:
+    def start(self) -> asyncio.Task:
         if self._runner and not self._runner.done():
-            return
+            return self._runner
         self.stop.clear()
-        self._runner = asyncio.create_task(self._run(), name=f"task-{self.id}")
+        self.status = "probing"
+        self._runner = asyncio.create_task(self._run_if_ready(), name=f"task-{self.id}")
+        return self._runner
+
+    async def _run_if_ready(self) -> None:
+        # 获得名额后、协程第一次运行前也可能收到暂停或删除。
+        if not self.stop.is_set():
+            await self._run()
 
     async def pause(self) -> None:
         if self.status in ("done", "error", "cancelled", "paused") and not (
@@ -169,12 +178,14 @@ class BaseTask:
             return
         self.stop.set()
         await self._join()
+        if self.status == "done":
+            return
         self.status = "cancelled"
         self._persist(status="cancelled", downloaded=self._downloaded)
 
     def resume(self) -> None:
         """由引擎重新入队，避免绕过并发额度。"""
-        if self.status in ACTIVE_STATES:
+        if self.status not in ("paused", "cancelled", "error"):
             return
         self.error = None
         self.status = "queued"
@@ -197,6 +208,25 @@ class BaseTask:
 
     async def _run(self) -> None:  # pragma: no cover - 由子类实现
         raise NotImplementedError
+
+    async def _run_workers(self, count: int, worker: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        """停止或某个分片出错时，立即中断其余连接、退避和限速等待。"""
+        if self.stop.is_set():
+            raise Stopped
+        workers = [asyncio.create_task(worker()) for _ in range(count)]
+        group = asyncio.gather(*workers)
+        stopping = asyncio.create_task(self.stop.wait())
+        try:
+            await asyncio.wait((group, stopping), return_when=asyncio.FIRST_COMPLETED)
+            if self.stop.is_set():
+                raise Stopped
+            await group
+        finally:
+            stopping.cancel()
+            for handle in workers:
+                handle.cancel()
+            # 所有分片关闭后，才允许回退单流或清理工作区。
+            await asyncio.gather(group, stopping, *workers, return_exceptions=True)
 
     # ---------------------------------------------------------------- 工具
     def _headers(self) -> dict[str, str]:

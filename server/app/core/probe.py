@@ -13,6 +13,7 @@ import httpx
 from ..config import MIN_SEGMENT_SIZE
 from .errors import DownloadError
 from .resolver import looks_like_html
+from .segment import parse_content_range
 
 SAMPLE_BYTES = 128 * 1024
 _ILLEGAL = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -21,7 +22,6 @@ _RESERVED = {
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
-_CONTENT_RANGE = re.compile(r"bytes\s+\d+-\d+/(\d+|\*)")
 _DIRECT_CN_HOSTS = (
     "douyin.com", "iesdouyin.com", "douyinvod.com", "douyinstatic.com",
     "bytedance.com", "bytevcloud.com", "zjcdn.com", "snssdk.com", "amemv.com",
@@ -245,11 +245,10 @@ async def probe_all(
 
 
 def _total_from_headers(headers: httpx.Headers, ranges: bool) -> int:
-    content_range = headers.get("content-range")
-    if ranges and content_range:
-        matched = _CONTENT_RANGE.search(content_range)
-        if matched and matched.group(1) != "*":
-            return int(matched.group(1))
+    if ranges:
+        # 206 的 Content-Length 只是探测分片长度，不能当成整个文件大小。
+        _, total = parse_content_range(headers.get("content-range", ""), 0)
+        return total or 0
     length = headers.get("content-length")
     if length and length.isdigit():
         return int(length)

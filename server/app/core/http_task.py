@@ -119,14 +119,15 @@ class HttpTask(BaseTask):
 
     async def _fallback_single_stream(self) -> None:
         """服务器对 Range 请求回了整包：退回单连接，避免拼出损坏文件。"""
+        if self.stop.is_set():
+            raise Stopped
         self.connections = 1
         self.ranges = False
-        self._persist(connections=1)
+        self._persist(connections=1, ranges=0)
         mf.reset_workspace(self.workspace)
         self._manifest = mf.Manifest(self.total, self.etag, single_stream())
         mf.save_manifest(self.workspace, self._manifest)
         self._sync_segment_progress()
-        self.stop.clear()
         await self._download_segments()
 
     async def _download_segments(self) -> None:
@@ -140,14 +141,7 @@ class HttpTask(BaseTask):
 
         urls = [self.url] + [mirror for mirror in self.mirrors if mirror != self.url]
         workers = max(1, min(self.connections, pending.qsize()))
-        results = await asyncio.gather(
-            *(self._worker(pending, urls) for _ in range(workers)), return_exceptions=True
-        )
-        for result in results:
-            if isinstance(result, RangeUnsupported):
-                raise result
-            if isinstance(result, BaseException) and not isinstance(result, Stopped):
-                raise result
+        await self._run_workers(workers, partial(self._worker, pending, urls))
 
     async def _worker(self, pending: asyncio.Queue, urls: list[str]) -> None:
         assert self._manifest is not None
@@ -157,21 +151,17 @@ class HttpTask(BaseTask):
             except asyncio.QueueEmpty:
                 return
             segment = self._manifest.segments[index]
-            try:
-                await fetch_segment(
-                    client=self._client,
-                    segment=segment,
-                    part_path=self.workspace / segment.part_name,
-                    urls=urls,
-                    headers=self._headers(),
-                    limiter=self.limiter,
-                    stop=self.stop,
-                    on_gain=partial(self._gain, index),
-                )
-            except BaseException:
-                # 任一切片失败即让其余连接尽快收手，避免后台空转
-                self.stop.set()
-                raise
+            await fetch_segment(
+                client=self._client,
+                segment=segment,
+                total=self.total,
+                part_path=self.workspace / segment.part_name,
+                urls=urls,
+                headers=self._headers(),
+                limiter=self.limiter,
+                stop=self.stop,
+                on_gain=partial(self._gain, index),
+            )
 
     def _gain(self, index: int, amount: int) -> None:
         self._downloaded += amount
@@ -206,8 +196,7 @@ class HttpTask(BaseTask):
                 await copy_into(part, sink, hasher, progress)
 
         if merged != self.total:
-            if all(segment.expected is not None for segment in self._manifest.segments):
-                # 分段任务每片长度已知，总长不符只可能是数据不完整，不能当成成功
+            if self.total > 0:
                 raise DownloadError(
                     f"合并后大小与预期不一致（{merged}/{self.total} 字节），请重新下载"
                 )
@@ -244,8 +233,9 @@ class HttpTask(BaseTask):
         for segment in self._manifest.segments:
             part = self.workspace / segment.part_name
             size = part.stat().st_size if part.exists() else 0
-            if segment.expected is not None:
-                size = min(size, segment.expected)
+            expected = segment.expected if segment.end is not None else self.total or None
+            if expected is not None and size > expected:
+                size = 0  # 超长的残片将由下载器重置，不计入有效进度。
             self._seg_done.append(size)
         self._downloaded = sum(self._seg_done)
         self._last_bytes = self._downloaded

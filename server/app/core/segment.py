@@ -1,9 +1,23 @@
 """分段规划与切片描述。"""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from ..config import MIN_SEGMENT_SIZE
+from .errors import DownloadError
+
+
+def parse_content_range(value: str, offset: int) -> tuple[int, int | None]:
+    """校验 206 的实际起点，返回含尾字节位置和资源总长。"""
+    match = re.fullmatch(r"bytes\s+([0-9]+)-([0-9]+)/([0-9]+|\*)", value.strip(), re.I)
+    if not match:
+        raise DownloadError("分段响应缺少有效的 Content-Range")
+    start, end = int(match[1]), int(match[2])
+    total = None if match[3] == "*" else int(match[3])
+    if start != offset or end < start or (total is not None and end >= total):
+        raise DownloadError("分段响应与请求的字节范围不一致")
+    return end, total
 
 
 @dataclass(frozen=True)

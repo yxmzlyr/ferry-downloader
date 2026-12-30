@@ -130,12 +130,7 @@ class HlsTask(BaseTask):
         if pending.empty():
             return
         workers = max(1, min(self.connections, pending.qsize()))
-        results = await asyncio.gather(
-            *(self._worker(pending) for _ in range(workers)), return_exceptions=True
-        )
-        for result in results:
-            if isinstance(result, BaseException) and not isinstance(result, Stopped):
-                raise result
+        await self._run_workers(workers, lambda: self._worker(pending))
 
     async def _worker(self, pending: asyncio.Queue) -> None:
         assert self._playlist is not None
@@ -147,14 +142,10 @@ class HlsTask(BaseTask):
             if self.stop.is_set():
                 raise Stopped
             segment = self._playlist.segments[index]
-            try:
-                data = await self._fetch_segment(segment)
-                if data:
-                    # HLS 与直链共用同一套全局/单任务限速
-                    await self.limiter.consume(len(data))
-            except BaseException:
-                self.stop.set()
-                raise
+            data = await self._fetch_segment(segment)
+            if data:
+                # HLS 与直链共用同一套全局/单任务限速
+                await self.limiter.consume(len(data))
             temp = self._part_path(index).with_suffix(".tmp")
             temp.write_bytes(data)
             os.replace(temp, self._part_path(index))
