@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("FERRY_DATA_DIR", str(Path(r"D:\多程下载器\tests\_unit_data")))
 os.environ.setdefault("FERRY_TEST_MODE", "1")
@@ -64,6 +67,42 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1, "4xx 不应重试")
         self.assertIn("404", state["error"])
         self.assertIn("manifest", state["error"])
+
+    def test_redirect_checks_each_destination_once_and_decodes_gzip(self) -> None:
+        source = "https://example.test/start"
+        target = "https://example.test/manifest.json"
+        body = json.dumps(MANIFEST).encode()
+
+        def handler(request):
+            if str(request.url) == source:
+                return httpx.Response(302, headers={"location": "/manifest.json"})
+            return httpx.Response(200, content=gzip.compress(body), headers={"Content-Encoding": "gzip"})
+
+        async def scenario():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                with patch.object(updater, "validate_public_http_url", side_effect=lambda url: url) as validate:
+                    response = await updater._get_with_retry(client, source)
+                    self.assertEqual([call.args[0] for call in validate.await_args_list], [source, target])
+                    self.assertEqual(response.json(), MANIFEST)
+                    self.assertEqual(int(response.headers["content-length"]), len(body))
+
+        run(scenario())
+
+    def test_mirror_failure_switches_to_next_source(self) -> None:
+        calls = []
+
+        def handler(request):
+            calls.append(str(request.url))
+            return httpx.Response(503) if len(calls) == 1 else httpx.Response(200, json=MANIFEST)
+
+        async def scenario():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await updater.check("https://raw.githubusercontent.com/example/ferry/main/manifest.json", client)
+
+        state = run(scenario())
+        self.assertEqual(state["stage"], "available")
+        self.assertEqual(len(calls), 2)
+        self.assertNotEqual(calls[0], calls[1])
 
     def test_gateway_error_is_readable(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:

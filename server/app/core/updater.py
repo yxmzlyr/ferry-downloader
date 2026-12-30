@@ -46,6 +46,7 @@ GATEWAY_ERRORS = {
     504: "网关 504：更新服务响应超时",
 }
 RETRY_STATUS = {502, 503, 504}
+MANIFEST_ATTEMPTS = 3
 # 下载/检查都可能踩到的瞬时故障：超时、连接重置、DNS 抖动
 RETRY_ERRORS = (httpx.TimeoutException, httpx.TransportError)
 MAX_UPDATE_BYTES = 512 * 1024 * 1024
@@ -82,21 +83,21 @@ def _release_candidates(url: str) -> list[str]:
 
 
 @asynccontextmanager
-async def _public_stream(client: httpx.AsyncClient, url: str, **kwargs):
-    """Stream an update URL while validating each redirect destination."""
-    current = await validate_public_http_url(url)
+async def _public_stream(client: httpx.AsyncClient, url: str, *, resource: str = "更新包", **kwargs):
+    """更新清单和更新包共用逐跳检查，每个目标只解析一次。"""
+    current = url
     for hop in range(6):
-        await validate_public_http_url(current)
+        current = await validate_public_http_url(current)
         async with client.stream("GET", current, follow_redirects=False, **kwargs) as response:
             if getattr(response, "is_redirect", False):
                 location = response.headers.get("location")
                 if not location or hop == 5:
-                    raise ValueError("更新包重定向次数过多或目标无效")
+                    raise ValueError(f"{resource}重定向次数过多或目标无效")
                 current = urljoin(current, location)
                 continue
             yield response
             return
-    raise ValueError("更新包重定向次数过多")
+    raise ValueError(f"{resource}重定向次数过多")
 
 STATE: dict[str, Any] = {
     "stage": "idle", "progress": 0, "latest": None,
@@ -158,51 +159,35 @@ async def _get_with_retry(
     url: str,
     *,
     timeout: float = 10.0,
-    attempts: int = 2,
+    attempts: int = MANIFEST_ATTEMPTS,
 ) -> httpx.Response:
-    """5xx / 超时重试，指数退避；4xx 直接返回（重试也没用）。"""
+    """临时网关故障或传输错误时退避重试，4xx 直接返回。"""
+    if attempts < 1:
+        raise ValueError("更新清单请求次数必须大于零")
     delay = 0.5
-    last_error: Exception | None = None
     for index in range(attempts):
         try:
-            current = await validate_public_http_url(url)
-            for hop in range(6):
-                await validate_public_http_url(current)
-                async with client.stream("GET", current, timeout=timeout, follow_redirects=False) as streamed:
-                    if streamed.is_redirect:
-                        location = streamed.headers.get("location")
-                        if not location or hop == 5:
-                            raise ValueError("更新清单重定向次数过多或目标无效")
-                        current = urljoin(current, location)
-                        continue
-                    declared = int(streamed.headers.get("content-length") or 0)
-                    if declared > 2 * 1024 * 1024:
+            async with _public_stream(client, url, resource="更新清单", timeout=timeout) as streamed:
+                declared = int(streamed.headers.get("content-length") or 0)
+                if declared > 2 * 1024 * 1024:
+                    raise ValueError("更新清单超过 2 MB 限制")
+                body = bytearray()
+                async for chunk in streamed.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > 2 * 1024 * 1024:
                         raise ValueError("更新清单超过 2 MB 限制")
-                    body = bytearray()
-                    async for chunk in streamed.aiter_bytes():
-                        body.extend(chunk)
-                        if len(body) > 2 * 1024 * 1024:
-                            raise ValueError("更新清单超过 2 MB 限制")
-                    clean_headers = [
-                        (k, v) for k, v in streamed.headers.raw
-                        if k.lower() != b"content-encoding"
-                    ]
-                    response = httpx.Response(
-                        streamed.status_code, headers=clean_headers, content=bytes(body),
-                        request=streamed.request,
-                    )
-                    break
-            if response.status_code not in RETRY_STATUS or index == attempts - 1:
-                return response
-        except RETRY_ERRORS as exc:
-            last_error = exc
+                if streamed.status_code not in RETRY_STATUS or index == attempts - 1:
+                    # aiter_bytes 已经解压，重新构建响应时使用解压后的长度。
+                    headers = [(k, v) for k, v in streamed.headers.raw
+                               if k.lower() not in (b"content-encoding", b"content-length", b"transfer-encoding")]
+                    return httpx.Response(streamed.status_code, headers=headers, content=bytes(body),
+                                          request=streamed.request)
+        except RETRY_ERRORS:
             if index == attempts - 1:
                 raise
         await asyncio.sleep(delay)
         delay *= 3
-    if last_error:
-        raise last_error
-    return response  # type: ignore[name-defined]
+    raise RuntimeError("更新清单请求未返回结果")
 
 
 def _status_error(response: httpx.Response) -> str:
@@ -231,7 +216,7 @@ async def _fetch_manifest(source: str, client: httpx.AsyncClient | None) -> dict
     assert client is not None
     candidates = _manifest_candidates(source)
     per_timeout = 6.0 if len(candidates) > 1 else 10.0
-    per_attempts = 1 if len(candidates) > 1 else 2
+    per_attempts = 1 if len(candidates) > 1 else MANIFEST_ATTEMPTS
     last_exc: Exception | None = None
     for cand in candidates:
         try:
