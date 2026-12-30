@@ -5,11 +5,12 @@ import json
 import math
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from pydantic import TypeAdapter
 
-from ..config import DEFAULT_SETTINGS, LEGACY_UPDATE_HOSTS
+from ..config import DEFAULT_SETTINGS, LEGACY_DOWNLOAD_DIR, LEGACY_UPDATE_HOSTS, writable_download_dir
 from ..models import SettingsPatch, SubscriptionCreate, SubscriptionPatch
 from .db import Database
 
@@ -236,6 +237,18 @@ class SettingsRepo:
 
     def all(self) -> dict[str, Any]:
         return dict(self._cache)
+
+    def prepare_download_dir(self) -> None:
+        """仅为新安装和旧版默认目录选址，离线的自选路径留给用户修正。"""
+        legacy = Path(self._cache["download_dir"]) == LEGACY_DOWNLOAD_DIR
+        if not legacy and self._db.query_one("SELECT 1 FROM settings WHERE key='download_dir'"):
+            return
+        directory = writable_download_dir()
+        if directory is not None:
+            if legacy:
+                self.patch({"download_dir": str(directory)})
+            else:
+                self._cache["download_dir"] = str(directory)
 
     def get(self, key: str) -> Any:
         return self._cache.get(key, DEFAULT_SETTINGS.get(key))

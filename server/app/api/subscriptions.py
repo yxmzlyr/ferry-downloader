@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import time
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -13,6 +12,7 @@ from ..core.errors import DownloadError
 from ..core.url_policy import validate_public_http_url
 from ..models import SubscriptionCreate, SubscriptionPatch
 from ..store.repo import SubscriptionRepo
+from .directories import download_directory
 
 router = APIRouter(prefix="/api/subscriptions", tags=["subscriptions"])
 
@@ -46,15 +46,7 @@ async def create_subscription(request: Request, payload: SubscriptionCreate) -> 
         url = await validate_public_http_url(data["url"])
     except DownloadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    directory = Path(
-        str(data.get("directory") or _engine(request).settings()["download_dir"])
-    ).expanduser()
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail=f"保存目录不可用：{exc}") from exc
-    if not directory.is_dir():
-        raise HTTPException(status_code=400, detail="保存目录不是文件夹")
+    directory = await download_directory(data.get("directory"), _engine(request).settings()["download_dir"])
     sub = _repo(request).create(
         {
             "name": str(data.get("name") or "").strip() or "未命名订阅",
@@ -79,12 +71,7 @@ async def update_subscription(request: Request, sub_id: str, payload: Subscripti
         except DownloadError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     if "directory" in data:
-        directory = Path(str(data.get("directory") or "").strip()).expanduser()
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise HTTPException(status_code=400, detail=f"保存目录不可用：{exc}") from exc
-        data["directory"] = str(directory)
+        data["directory"] = str(await download_directory(data["directory"]))
     sub = _repo(request).update(
         sub_id,
         **data,

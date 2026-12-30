@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -18,8 +17,6 @@ from .api import update as update_api
 from .config import (
     APP_NAME,
     APP_VERSION,
-    DEFAULT_DOWNLOAD_DIR,
-    LEGACY_DOWNLOAD_DIR,
     WEB_DIST,
     ensure_dirs,
 )
@@ -34,19 +31,17 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 async def lifespan(app: FastAPI):
     ensure_dirs()
     database = Database()
-    engine = Engine(
-        TaskRepo(database), SettingsRepo(database), SubscriptionRepo(database)
-    )
-    # 旧版默认下载目录在 C 盘，迁到 D://Ferry下载
-    saved_dir = engine.settings().get("download_dir")
-    if saved_dir and str(Path(saved_dir).resolve()) == str(LEGACY_DOWNLOAD_DIR.resolve()):
-        engine.settings_repo.patch({"download_dir": str(DEFAULT_DOWNLOAD_DIR)})
-    await engine.start()
-    app.state.engine = engine
     try:
-        yield
+        settings = SettingsRepo(database)
+        settings.prepare_download_dir()
+        engine = Engine(TaskRepo(database), settings, SubscriptionRepo(database))
+        try:
+            await engine.start()
+            app.state.engine = engine
+            yield
+        finally:
+            await engine.stop()
     finally:
-        await engine.stop()
         database.close()
 
 

@@ -1,12 +1,11 @@
 """设置读写。改动立即作用到限速器与调度器，无需重启。"""
 from __future__ import annotations
 
-from pathlib import Path
-
 from fastapi import APIRouter, HTTPException, Request
 
 from ..core.engine import Engine
 from ..models import SettingsPatch
+from .directories import download_directory
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -25,17 +24,7 @@ async def patch_settings(request: Request, payload: SettingsPatch) -> dict:
     engine = _engine(request)
     changes = payload.model_dump(exclude_none=True)
     if "download_dir" in changes:
-        text = str(changes["download_dir"]).strip()
-        if not text:
-            raise HTTPException(status_code=400, detail="下载目录不能为空")
-        directory = Path(text).expanduser()
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise HTTPException(status_code=400, detail=f"下载目录不可用：{exc}") from exc
-        if not directory.is_dir():
-            raise HTTPException(status_code=400, detail="下载目录不是文件夹")
-        changes["download_dir"] = str(directory)
+        changes["download_dir"] = str(await download_directory(changes["download_dir"]))
     if "update_source" in changes:
         changes["update_source"] = str(changes["update_source"] or "").strip()
     try:

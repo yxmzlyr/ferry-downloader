@@ -1,7 +1,6 @@
 """夸克网盘接口：扫码登录、导入浏览器 Cookie、分享目录浏览、批量加入下载队列。"""
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -11,6 +10,7 @@ from ..core.engine import Engine
 from ..core.probe import sanitize_filename
 from ..core.quark import QuarkError
 from ..models import QuarkDownloadRequest, QuarkImportRequest, QuarkListRequest
+from .directories import download_directory
 
 router = APIRouter(prefix="/api/quark", tags=["quark"])
 
@@ -26,18 +26,6 @@ def _proxy(settings: dict[str, Any]) -> str | None:
 def _save_cookie(engine: Engine, cookie: str) -> None:
     engine.settings_repo.patch({"quark_cookie": quark._normalize_cookie(cookie)})
     engine.apply_settings()
-
-
-def _resolve_directory(raw: str | None, engine: Engine) -> Path:
-    text = (raw or "").strip()
-    directory = Path(text).expanduser() if text else Path(engine.settings()["download_dir"]).expanduser()
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail=f"保存目录不可用：{exc}") from exc
-    if not directory.is_dir():
-        raise HTTPException(status_code=400, detail="保存目录不是文件夹")
-    return directory
 
 
 @router.get("/status")
@@ -144,7 +132,7 @@ async def quark_download(request: Request, payload: QuarkDownloadRequest) -> dic
     engine = _engine(request)
     settings = engine.settings()
     proxy = _proxy(settings)
-    directory = _resolve_directory(payload.directory, engine)
+    directory = await download_directory(payload.directory, settings["download_dir"])
     cookie, source, cookie_error = await quark.effective_cookie(settings)
     if not cookie:
         detail = "需要先登录夸克网盘：请在「偏好设置 → 夸克网盘」点击「一键登录夸克」扫码，或在「浏览器 Cookie」中启用已登录的浏览器"

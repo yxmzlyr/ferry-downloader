@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
+from app import config, main
 from app.api.subscriptions import list_subscriptions
 from app.config import DEFAULT_SETTINGS
 from app.core.engine import Engine
@@ -142,6 +144,68 @@ class StabilityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(engine.settings()["proxy"], "")
         self.assertTrue(await engine.reload_client_if_needed())
         self.assertTrue(engine.diagnostics()["http_client_ready"])
+
+    def test_new_install_skips_unwritable_drive_and_keeps_existing_db(self):
+        first, second = self.root / "盘一", self.root / "盘二"
+        for drive in (first, second):
+            drive.mkdir()
+        (first / "Ferry数据").write_text("occupied")
+        (first / "Ferry下载").write_text("occupied")
+        with patch.object(config, "_drive_roots", return_value=[first, second], create=True), \
+                patch.object(config, "FROZEN", True), patch.dict(
+                    os.environ, FERRY_DATA_DIR="", DUOCHENG_DATA_DIR="", LOCALAPPDATA=str(self.root)
+                ):
+            self.assertEqual(config._data_root(), second / "Ferry数据")
+            self.assertEqual(config.writable_download_dir(), second / "Ferry下载")
+            self.assertEqual(list((second / "Ferry下载").iterdir()), [])
+            old = self.root / "Ferry数据" / "duocheng.db"
+            old.parent.mkdir()
+            old.write_bytes(b"preserve")
+            self.assertEqual(config._data_root(), old.parent)
+            self.assertEqual(old.read_bytes(), b"preserve")
+            with patch.dict(os.environ, FERRY_DATA_DIR=str(first / "Ferry数据")):
+                self.assertEqual(config._data_root(), first / "Ferry数据")
+
+    async def test_unavailable_download_drive_does_not_block_local_api(self):
+        occupied = self.root / "不可用 目录"
+        occupied.write_text("untouched")
+        self.saved("download_dir", json.dumps(str(occupied)))
+        app = main.create_app()
+        with patch.object(config, "DATA_DIR", self.root), \
+                patch.object(config, "TASK_WORKSPACE", self.root / "tasks"), \
+                patch.dict(config.DEFAULT_SETTINGS, download_dir=str(occupied)), \
+                patch.object(main, "Database", return_value=self.db), \
+                patch("app.api.system.detect_local_proxy", return_value={}):
+            async with main.lifespan(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+                headers={"x-duocheng-client": "1"},
+            ) as client:
+                self.assertEqual((await client.get("/api/system/ping")).status_code, 200)
+                overview = (await client.get("/api/system/overview")).json()
+                self.assertEqual(overview["download_dir"], str(occupied))
+                self.assertIsNone(overview["disk"])
+                result = await client.post("/api/tasks", json={"url": "https://example.invalid/test"})
+                self.assertEqual(result.status_code, 400)
+                good = self.root / "新的目录"
+                saved = await client.patch("/api/settings", json={"download_dir": str(good)})
+                self.assertEqual(saved.status_code, 200)
+                self.assertGreater((await client.get("/api/system/overview")).json()["disk"]["total"], 0)
+                self.assertEqual(occupied.read_text(), "untouched")
+
+    async def test_startup_failure_closes_db_and_both_clients(self):
+        app = main.create_app()
+        self.saved("download_dir", json.dumps(str(self.root)))
+        engine = self.engine()
+        with patch.object(main, "ensure_dirs"), patch.object(main, "Database", return_value=self.db), \
+                patch.object(main, "Engine", return_value=engine), \
+                patch.object(engine.repo, "reset_stale", side_effect=sqlite3.OperationalError("locked")):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                async with main.lifespan(app):
+                    self.fail("不能在恢复失败时进入服务状态")
+        self.assertTrue(engine.client.is_closed)
+        self.assertTrue(engine._direct_client.is_closed)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            self.db.health()
 
     async def test_bad_subscription_rebuilds_baseline_without_replaying_history(self):
         for name in ("good", "bad"):

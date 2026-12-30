@@ -2,12 +2,13 @@
 
 打包成 exe 后：
 - 只读资源（前端产物）位于 PyInstaller 解包目录；
-- 可写数据（数据库、切片）放 %LOCALAPPDATA%\\DuoCheng，避免 Program Files 只读。
+- 优先沿用已有数据库。首次安装选择可写的数据盘或 %LOCALAPPDATA%。
 """
 from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -19,19 +20,53 @@ def _resource_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _drive_roots() -> list[Path]:
+    roots = []
+    for drive in ("D:/", "E:/", "F:/", "G:/"):
+        root = Path(drive)
+        try:
+            if root.is_absolute() and root.is_dir():
+                roots.append(root)
+        except OSError:
+            continue
+    return roots
+
+
+def prepare_directory(directory: Path) -> None:
+    """通过实际创建、写入和关闭临时文件确认权限及磁盘空间。"""
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".ferry-check-") as probe:
+        probe.write(b"1")
+
+
+def _first_writable(candidates: list[Path]) -> Path | None:
+    for directory in candidates:
+        try:
+            prepare_directory(directory)
+            return directory
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def _data_root() -> Path:
     override = os.environ.get("FERRY_DATA_DIR") or os.environ.get("DUOCHENG_DATA_DIR")
     if override:
         return Path(override)
     if not FROZEN:
         return _resource_root() / "data"
-    # 优先非系统盘，显而易见的目录名；都没有才回退 %LOCALAPPDATA%
-    for drive in ("D:/", "E:/", "F:/", "G:/"):
-        root = Path(drive)
-        if root.exists():
-            return root / "Ferry数据"
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "Ferry数据"
+    candidates = [root / "Ferry数据" for root in _drive_roots()] + [Path(base) / "Ferry数据"]
+    # 已有数据库即使临时只读、被占用，也不能悄悄改用空库。
+    for directory in candidates:
+        try:
+            if (directory / "duocheng.db").is_file():
+                return directory
+        except PermissionError:
+            return directory
+        except OSError:
+            continue
+    return _first_writable(candidates) or candidates[-1]
 
 
 ROOT = _resource_root()
@@ -44,15 +79,15 @@ DB_PATH = DATA_DIR / "duocheng.db"
 APP_NAME = "Ferry"
 APP_VERSION = "3.0.5"
 
-def _default_download_dir() -> Path:
-    for drive in ("D:/", "E:/", "F:/", "G:/"):
-        root = Path(drive)
-        if root.exists():
-            return root / "Ferry下载"
-    return Path.home() / "Downloads" / "Ferry下载"
+def _download_candidates() -> list[Path]:
+    return [root / "Ferry下载" for root in _drive_roots()] + [Path.home() / "Downloads" / "Ferry下载"]
 
 
-DEFAULT_DOWNLOAD_DIR = _default_download_dir()
+def writable_download_dir() -> Path | None:
+    return _first_writable(_download_candidates())
+
+
+DEFAULT_DOWNLOAD_DIR = _download_candidates()[0]
 LEGACY_DOWNLOAD_DIR = Path.home() / "Downloads" / "多程下载"  # 旧默认，启动时迁移
 
 DEFAULT_USER_AGENT = (
@@ -101,4 +136,3 @@ MAX_CONNECTIONS = 32
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     TASK_WORKSPACE.mkdir(parents=True, exist_ok=True)
-    Path(str(DEFAULT_SETTINGS["download_dir"])).mkdir(parents=True, exist_ok=True)

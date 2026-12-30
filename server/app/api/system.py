@@ -36,17 +36,28 @@ async def ping() -> dict:
     return {"ok": True}
 
 
+def _disk_space(directory: Path) -> dict | None:
+    try:
+        if directory.is_dir():
+            usage = shutil.disk_usage(directory)
+            return {"total": usage.total, "free": usage.free}
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 @router.get("/overview")
 async def overview(request: Request) -> dict:
-    directory = Path(request.app.state.engine.settings()["download_dir"]).expanduser()
-    directory.mkdir(parents=True, exist_ok=True)
-    usage = shutil.disk_usage(directory)
+    directory = Path(request.app.state.engine.settings()["download_dir"])
+    disk, proxy = await asyncio.gather(
+        asyncio.to_thread(_disk_space, directory), asyncio.to_thread(detect_local_proxy)
+    )
     return {
         "version": APP_VERSION,
         "platform": platform.system(),
         "download_dir": str(directory),
-        "disk": {"total": usage.total, "free": usage.free},
-        "detected_proxy": detect_local_proxy(),
+        "disk": disk,
+        "detected_proxy": proxy,
     }
 
 

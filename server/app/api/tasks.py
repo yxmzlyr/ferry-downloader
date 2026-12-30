@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -15,22 +14,13 @@ from ..core.errors import DownloadError
 from ..core.engine import Engine
 from ..core.probe import build_headers
 from ..models import ProbeRequest, TaskCreate, TaskPatch
+from .directories import download_directory
 
 router = APIRouter(prefix="/api", tags=["tasks"])
 
 
 def _engine(request: Request) -> Engine:
     return request.app.state.engine
-
-
-def _resolve_directory(raw: str | None, engine: Engine) -> Path:
-    text = (raw or "").strip()
-    directory = Path(text).expanduser() if text else Path(engine.settings()["download_dir"]).expanduser()
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail=f"保存目录不可用：{exc}") from exc
-    return directory
 
 
 def _client(request: Request):
@@ -71,8 +61,8 @@ async def probe(request: Request, payload: ProbeRequest) -> dict[str, Any]:
 @router.post("/tasks")
 async def create_task(request: Request, payload: TaskCreate) -> dict[str, Any]:
     engine = _engine(request)
-    directory = _resolve_directory(payload.directory, engine)
     settings = engine.settings()
+    directory = await download_directory(payload.directory, settings["download_dir"])
     try:
         data = await build_record(
             client=_client(request),
