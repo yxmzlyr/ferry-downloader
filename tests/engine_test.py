@@ -102,6 +102,77 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.starts.empty())
         self.assertEqual(task.status, "paused")
 
+    async def test_start_failure_does_not_strand_queue_even_if_store_is_busy(self):
+        bad = self.create("broken")
+        self.create("next")
+        with patch.object(bad, "start", side_effect=OSError("unavailable")), \
+                patch.object(bad, "_persist", side_effect=sqlite3.OperationalError("busy")):
+            self.assertEqual(await self.next_start(), "next")
+        self.assertEqual(bad.status, "error")
+        self.assertTrue(self.engine.diagnostics()["background_loops"]["scheduler"])
+        self.assertEqual(self.engine.diagnostics()["running_slots"], 1)
+        self.assertEqual([e["component"] for e in self.engine.diagnostics()["recent_errors"]],
+                         ["task-start", "task-failure-save"])
+
+    async def test_unhandled_runner_failure_is_retryable_and_releases_slot(self):
+        bad = self.create("broken")
+        other = self.create("next")
+        with patch.object(bad, "_run", side_effect=OSError("sensitive link")):
+            self.assertEqual(await self.next_start(), "next")
+        self.assertEqual(bad.status, "error")
+        self.assertNotIn("sensitive link", bad.error)
+        self.assertEqual(self.engine.repo.get(bad.id)["status"], "error")
+        await self.engine.pause(other.id)
+        self.assertEqual(await self.engine.retry_failed(), 1)
+        self.assertEqual(await self.next_start(), "broken")
+
+    async def test_cancelled_runner_never_leaves_a_phantom_download(self):
+        first = self.create("first")
+        self.create("second")
+        self.assertEqual(await self.next_start(), "first")
+        first._runner.cancel()
+        self.assertEqual(await self.next_start(), "second")
+        self.assertEqual(first.status, "paused")
+        self.assertEqual(self.engine.repo.get(first.id)["status"], "paused")
+        self.assertEqual(self.engine.snapshot()["stats"]["active"], 1)
+
+    async def test_sampling_and_snapshot_errors_keep_stream_and_controls_alive(self):
+        bad, good = self.create("broken", "paused"), self.create("good")
+        await self.next_start()
+        queue = self.engine.subscribe()
+        self.addCleanup(self.engine.unsubscribe, queue)
+        with patch.object(bad, "sample_speed", side_effect=OSError("offline")), \
+                patch.object(bad, "meta_payload", side_effect=ValueError("incomplete metadata")):
+            payload = await asyncio.wait_for(queue.get(), 2)
+        rows = {t["id"]: t for t in payload["tasks"]}
+        self.assertEqual(rows[good.id]["status"], "downloading")
+        self.assertEqual(rows[bad.id]["status"], "paused")
+        self.assertEqual(rows[bad.id]["meta"], {})
+        self.assertTrue(self.engine.diagnostics()["background_loops"]["ticker"])
+        self.assertEqual({e["component"] for e in self.engine.diagnostics()["recent_errors"]},
+                         {"task-sample", "task-snapshot"})
+
+    async def test_proxy_change_keeps_existing_stream_until_runner_finishes(self):
+        task = self.create("active")
+        await self.next_start()
+        previous = self.engine.client
+        closing = asyncio.Event()
+        original_close = previous.aclose
+
+        async def record_close():
+            closing.set()
+            await original_close()
+
+        with patch.object(previous, "aclose", side_effect=record_close):
+            await self.engine.update_settings({"proxy": "http://127.0.0.1:8080"})
+            self.assertIsNot(self.engine.client, previous)
+            self.assertIs(task._client, self.engine.client)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(closing.wait(), timeout=2.2)
+            await self.engine.pause(task.id)
+            await asyncio.wait_for(closing.wait(), timeout=1)
+            self.assertTrue(previous.is_closed)
+
     async def test_torrent_handle_resumes_only_with_a_free_slot(self):
         blocker = self.create("a")
         await self.next_start()

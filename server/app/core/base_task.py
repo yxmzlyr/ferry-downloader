@@ -46,7 +46,7 @@ class BaseTask:
         self.checksum_type: str | None = record.get("checksum_type")
         self.checksum: str | None = record.get("checksum")
         self.status: str = record.get("status") or "queued"
-        self.error: str | None = None
+        self.error: str | None = record.get("error") if self.status == "error" else None
         self.final_path: Path | None = None
         self.created_at: float = float(record.get("created_at") or time.time())
         self.extra: dict[str, Any] = dict(record.get("meta") or {})
@@ -114,7 +114,7 @@ class BaseTask:
     def meta_payload(self) -> dict[str, Any]:
         return {}
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, details: bool = True) -> dict[str, Any]:
         remaining = max(self.total - self._downloaded, 0)
         eta = int(remaining / self.speed) if self.speed > 0 and remaining else None
         return {
@@ -134,8 +134,8 @@ class BaseTask:
             "error": self.error,
             "checksum_type": self.checksum_type,
             "created_at": self.created_at,
-            "segments": self.segment_payload(),
-            "meta": self.meta_payload(),
+            "segments": self.segment_payload() if details else [],
+            "meta": self.meta_payload() if details else {},
             "path": str(self.final_path) if self.final_path else None,
         }
 

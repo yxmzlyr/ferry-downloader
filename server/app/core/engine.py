@@ -5,6 +5,7 @@ import asyncio
 import math
 import time
 from collections import OrderedDict, deque
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -379,6 +380,11 @@ class Engine:
     def _replace_client(self, new_client: httpx.AsyncClient, new_proxy: str | None) -> None:
         old_client = self._client
         assert old_client is not None
+        # 已经拿到旧连接池的分片和 RSS 请求，可能比固定的延时长得多。
+        users = set(self._checks.values())
+        for task in self._tasks.values():
+            if task._client is old_client and task._runner and not task._runner.done():
+                users.add(task._runner)
         self._client = new_client
         self._http_ready = True
         self._current_proxy = new_proxy
@@ -386,9 +392,8 @@ class Engine:
             task._client = self.client_for(task.url)  # noqa: SLF001
 
         async def _close_later(client: httpx.AsyncClient) -> None:
-            # 给正在传输中的分片短缓冲窗口，随后安全释放旧连接池
-            if any(t.active for t in self._tasks.values()):
-                await asyncio.sleep(2.0)
+            if users:
+                await asyncio.wait(users)
             try:
                 await client.aclose()
             except Exception as exc:
@@ -409,15 +414,44 @@ class Engine:
                 task = self._tasks.get(task_id)
                 if not task or task.status != "queued":
                     continue
-                runner = task.start()
+                try:
+                    runner = task.start()
+                except Exception as exc:
+                    self._task_failure(task, "task-start", exc)
+                    continue
                 self._running.add(runner)
-                runner.add_done_callback(self._slot_finished)
+                runner.add_done_callback(partial(self._slot_finished, task))
 
-    def _slot_finished(self, runner: asyncio.Task) -> None:
+    def _slot_finished(self, task: BaseTask, runner: asyncio.Task) -> None:
         self._running.discard(runner)
         self._schedule_changed.set()
-        if not runner.cancelled() and (error := runner.exception()) is not None:
-            self._record_error("task-runner", error)
+        if runner.cancelled():
+            if self._stopping or self._tasks.get(task.id) is not task or task._runner is not runner:
+                return
+            if task.active or task.status == "paused":
+                task.status = "paused"
+                task.speed = 0
+                try:
+                    task._persist(status="paused", downloaded=task.downloaded)
+                except Exception as exc:
+                    self._record_error("task-pause-save", exc)
+        elif (error := runner.exception()) is not None and task._runner is runner:
+            self._task_failure(task, "task-runner", error)
+
+    def _task_failure(self, task: BaseTask, component: str, error: BaseException) -> None:
+        self._record_error(component, error)
+        # 下载实现已处理的结束状态、被移除的任务和关闭过程都不能被迟到的回调改写。
+        if self._stopping or self._tasks.get(task.id) is not task:
+            return
+        if not task.active and task.status != "queued":
+            return
+        task.status = "error"
+        task.speed = 0
+        task.error = f"任务意外中断（{type(error).__name__}），可重试"
+        try:
+            task._persist(status="error", error=task.error, downloaded=task.downloaded)
+        except Exception as exc:
+            self._record_error("task-failure-save", exc)
 
     # ---------------------------------------------------------------- 订阅
     async def _feed_loop(self) -> None:
@@ -569,7 +603,11 @@ class Engine:
             dt = max(now - last, 1e-3)
             last = now
             for task in self._tasks.values():
-                task.sample_speed(dt)
+                try:
+                    task.sample_speed(dt)
+                except Exception as exc:
+                    task.speed = 0
+                    self._record_error("task-sample", exc)
             if self._subscribers:
                 self._broadcast(self.snapshot())
             counter += 1
@@ -591,7 +629,13 @@ class Engine:
 
     def snapshot(self) -> dict[str, Any]:
         tasks = sorted(self._tasks.values(), key=lambda item: item.created_at, reverse=True)
-        payload = [task.snapshot() for task in tasks[:MAX_TASKS_IN_SNAPSHOT]]
+        payload = []
+        for task in tasks[:MAX_TASKS_IN_SNAPSHOT]:
+            try:
+                payload.append(task.snapshot())
+            except Exception as exc:
+                self._record_error("task-snapshot", exc)
+                payload.append(BaseTask.snapshot(task, details=False))
         speed = sum(task.speed for task in tasks if task.status == "downloading")
         return {
             "tasks": payload,
