@@ -8,6 +8,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
+
+from .errors import DownloadError
 from .fsutil import remove_dir
 
 from .segment import Segment
@@ -32,11 +34,29 @@ class Manifest:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Manifest":
-        return cls(
-            total=int(data.get("total") or 0),
-            etag=data.get("etag"),
-            segments=[Segment.from_dict(item) for item in data.get("segments", [])],
-        )
+        if not isinstance(data, dict):
+            raise ValueError("清单格式无效")
+        if data.get("version", VERSION) != VERSION:
+            raise DownloadError("断点清单版本不兼容，已保留原切片")
+        total, etag, raw = data["total"], data.get("etag"), data["segments"]
+        if type(total) is not int or total < 0 or not isinstance(raw, list) or not raw:
+            raise ValueError("清单大小或切片列表无效")
+        if etag is not None and not isinstance(etag, str):
+            raise ValueError("清单中的文件标识无效")
+        # 仅比较总大小不能识别重复片、重叠和空洞。合并顺序必须完整覆盖原文件一次。
+        segments = [Segment.from_dict(item) for item in raw]
+        offset = 0
+        for index, segment in enumerate(segments):
+            if segment.index != index or segment.start != offset:
+                raise ValueError("切片顺序或范围不连续")
+            if segment.end is None:
+                if len(segments) != 1:
+                    raise ValueError("仅单流允许省略终点")
+                return cls(total, etag, segments)
+            offset = segment.end + 1
+        if offset != total:
+            raise ValueError("切片范围未覆盖完整文件")
+        return cls(total, etag, segments)
 
 
 def workspace_for(root: Path, task_id: str) -> Path:
@@ -45,11 +65,9 @@ def workspace_for(root: Path, task_id: str) -> Path:
 
 def load_manifest(workspace: Path) -> Manifest | None:
     path = workspace / MANIFEST_NAME
-    if not path.exists():
-        return None
     try:
         return Manifest.from_dict(json.loads(path.read_text("utf-8")))
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+    except (FileNotFoundError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
 
@@ -64,7 +82,10 @@ def save_manifest(workspace: Path, manifest: Manifest) -> None:
 def reset_workspace(workspace: Path) -> None:
     if workspace.exists():
         remove_dir(workspace)
-    workspace.mkdir(parents=True, exist_ok=True)
+    try:
+        workspace.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise DownloadError("旧切片目录仍被占用，请释放后重试") from exc
 
 
 @contextmanager

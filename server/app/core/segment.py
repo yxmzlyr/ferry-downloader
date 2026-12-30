@@ -39,7 +39,12 @@ class Segment:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Segment":
-        return cls(index=int(data["index"]), start=int(data["start"]), end=data["end"])
+        index, start, end = data["index"], data["start"], data["end"]
+        if type(index) is not int or type(start) is not int:
+            raise ValueError("切片编号或起点无效")
+        if end is not None and (type(end) is not int or end < start):
+            raise ValueError("切片终点无效")
+        return cls(index=index, start=start, end=end)
 
 
 def plan_segments(total: int, connections: int) -> list[Segment]:

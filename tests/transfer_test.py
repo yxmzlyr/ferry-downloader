@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
+from app.core import manifest
 from app.core.errors import DownloadError
 from app.core.hls_task import HlsTask
 from app.core.http_task import HttpTask
@@ -83,6 +86,70 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
                     206, headers={"Content-Range": value}, content=b"CD"
                 ), Segment(0, 0, 3))
             self.assertEqual(self.part.read_bytes(), b"AB")
+
+    async def test_repeated_segment_with_correct_total_cannot_publish_wrong_bytes(self):
+        def reply(request):
+            return httpx.Response(206, headers={"Content-Range": "bytes 0-3/4"}, content=b"ABCD")
+
+        task = self.task(reply, 4)
+        dup = Segment(0, 0, 1)
+        manifest.save_manifest(task.workspace, manifest.Manifest(4, None, [dup, dup]))
+        (task.workspace / dup.part_name).write_bytes(b"AB")
+        await task.start()
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(task.final_path.read_bytes(), b"ABCD")
+
+    async def test_invalid_manifest_is_never_reused(self):
+        path = self.root / manifest.MANIFEST_NAME
+        for segments in ([], [Segment(0, 1, 3)], [Segment(1, 0, 3)], [Segment(0, 0, 2)],
+                         [Segment(0, 0, 1), Segment(1, 1, 3)], [Segment(0, 0, None), Segment(1, 2, 3)]):
+            with self.subTest(segments=segments):
+                manifest.save_manifest(self.root, manifest.Manifest(4, None, segments))
+                self.assertIsNone(manifest.load_manifest(self.root))
+        for raw in ("null", "[]", "[" * 1500, json.dumps({
+            "version": 1, "total": 4, "segments": [{"index": 0, "start": 0, "end": "3"}],
+        })):
+            with self.subTest(raw=raw[:12]):
+                path.write_text(raw, encoding="utf-8")
+                self.assertIsNone(manifest.load_manifest(self.root))
+
+    async def test_locked_stale_part_is_never_reused_after_reset(self):
+        task = self.task(lambda _: self.fail("清理失败时不应下载"), 4)
+        task.workspace.mkdir()
+        stale = task.workspace / "seg-0000.bin"
+        stale.write_bytes(b"OLD!")
+        with patch.object(manifest, "remove_dir"):
+            await task.start()
+        self.assertEqual(task.status, "error")
+        self.assertFalse((self.root / task.filename).exists())
+        self.assertEqual(stale.read_bytes(), b"OLD!")
+
+    async def test_valid_manifest_preserves_completed_parts_and_resume_offset(self):
+        requests = []
+
+        def reply(request):
+            requests.append(request.headers["Range"])
+            return httpx.Response(206, headers={"Content-Range": "bytes 3-3/4"}, content=b"D")
+
+        task = self.task(reply, 4)
+        segments = [Segment(0, 0, 1), Segment(1, 2, 3)]
+        manifest.save_manifest(task.workspace, manifest.Manifest(4, None, segments))
+        for seg, content in zip(segments, (b"AB", b"C")):
+            (task.workspace / seg.part_name).write_bytes(content)
+        await task.start()
+        self.assertEqual(task.status, "done", task.error)
+        self.assertEqual(requests, ["bytes=3-3"])
+        self.assertEqual(task.final_path.read_bytes(), b"ABCD")
+
+    async def test_full_disk_fails_immediately_without_network_retries(self):
+        self.part.write_bytes(b"AB")
+        with patch("app.core.worker._stream_once", side_effect=OSError(errno.ENOSPC, "disk full")) as stream, \
+                patch("app.core.worker.asyncio.sleep") as sleep:
+            with self.assertRaisesRegex(DownloadError, "空间不足"):
+                await self.fetch(lambda _: self.fail("不能访问网络"), Segment(0, 0, 3), attempts=3)
+            self.assertEqual(stream.await_count, 1)
+            sleep.assert_not_awaited()
+        self.assertEqual(self.part.read_bytes(), b"AB")
 
     async def test_ignored_resume_discards_old_progress(self):
         self.part.write_bytes(b"old")

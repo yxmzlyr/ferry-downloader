@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 from pathlib import Path
 from typing import Callable
 
@@ -55,6 +56,11 @@ async def fetch_segment(
         except (Stopped, RangeUnsupported):
             raise
         except (httpx.HTTPError, DownloadError, OSError) as exc:
+            if isinstance(exc, OSError):
+                if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                    raise DownloadError("切片存储空间不足，请释放空间后继续下载") from exc
+                if exc.errno == errno.EROFS:
+                    raise DownloadError("切片目录所在磁盘只读，请检查写入权限") from exc
             failures += 1
             if failures >= total_attempts:
                 raise DownloadError(_describe(exc, failures)) from exc
@@ -130,6 +136,8 @@ def _part_size(path: Path) -> int:
 def _describe(exc: Exception, failures: int) -> str:
     if isinstance(exc, DownloadError):
         return str(exc)
+    if isinstance(exc, OSError):
+        return f"切片读写失败，请检查磁盘和文件权限（{type(exc).__name__}）"
     return f"网络中断，已重试 {failures} 次（{type(exc).__name__}）"
 
 
